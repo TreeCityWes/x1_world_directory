@@ -189,7 +189,9 @@ backed by Geist Mono, used by all four call sites. One system, one tone.
 6. ~~**Rug pull-lunge**~~ ✅ game-feel pass — 0.35s cobra rear-up (tell), then
    a 0.45s snap-forward on a staggered per-rug clock; rides the boss
    telegraph rails.
-7. Gas Wisp chart-spike fin + cyan-hot smoke edge. *(open)*
+7. ~~Gas Wisp chart-spike fin + cyan-hot smoke edge~~ ✅ — cyan candle-spike
+   fin on its back; the engine split dropped the smoke puffs, so the cyan-hot
+   edge is a fresnel rim on the dome + skirt (`wispEdge` in `Mobs.tsx`).
 
 Items 1, 3, and 4 are cheap and tone-raising; 2 is the high-impact design
 bet. The cast's *concepts* are genuinely strong (the crypto puns are the best

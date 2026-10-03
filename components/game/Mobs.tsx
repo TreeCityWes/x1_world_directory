@@ -202,6 +202,21 @@ export function BugMob() {
   );
 }
 
+// burnt-gas blue flame: the wisp's silhouette burns cyan-hot at the edge (mixed,
+// not added — amber + cyan just washes to white), so
+// it reads as GAS (a blue-tipped flame) rather than a generic lava elemental
+const WISP_EDGE = new THREE.Color("#67e8f9").multiplyScalar(1.3);
+function wispEdge(sh: THREE.WebGLProgramParametersWithUniforms) {
+  sh.uniforms.uEdge = { value: WISP_EDGE };
+  sh.fragmentShader =
+    "uniform vec3 uEdge;\n" +
+    sh.fragmentShader.replace(
+      "#include <dithering_fragment>",
+      "#include <dithering_fragment>\n  float edgeF = 1.0 - abs(dot(normalize(normal), normalize(vViewPosition)));\n  gl_FragColor.rgb = mix(gl_FragColor.rgb, uEdge, 0.9 * pow(edgeF, 1.8));",
+    );
+}
+const wispEdgeKey = () => "wisp-edge";
+
 /** GAS WISP — a fee spike come alive: a little flame-ghost, not a cone. */
 export function GasWisp() {
   return (
@@ -222,6 +237,8 @@ export function GasWisp() {
           transparent
           opacity={0.92}
           roughness={0.3}
+          onBeforeCompile={wispEdge}
+          customProgramCacheKey={wispEdgeKey}
         />
       </mesh>
       {/* wavy ghost skirt — three lobes poking below.
@@ -229,7 +246,15 @@ export function GasWisp() {
       {[-0.16, 0, 0.16].map((x, i) => (
         <mesh key={x} position={[x, -0.32 + (i === 1 ? -0.06 : 0), 0]} scale={[0.11, 0.14, 0.11]}>
           <sphereGeometry args={[1, 8, 8]} />
-          <meshStandardMaterial color={HEX.wispAmber} emissive={HEX.wispEmber} emissiveIntensity={1.2} transparent opacity={0.85} />
+          <meshStandardMaterial
+            color={HEX.wispAmber}
+            emissive={HEX.wispEmber}
+            emissiveIntensity={1.2}
+            transparent
+            opacity={0.85}
+            onBeforeCompile={wispEdge}
+            customProgramCacheKey={wispEdgeKey}
+          />
         </mesh>
       ))}
       {/* white-hot core — intensity trimmed from 3.2 so bloom stops white-clipping */}
