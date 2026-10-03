@@ -1,18 +1,20 @@
 /**
  * Server-issued run tokens (SEC-01).
  *
- * A ranked submission must present a token minted at run start. The token
- * binds difficulty + weekly mutator + start time so the POST handler can:
+ * Every run mints a token at start — wallet or not — so a player can connect
+ * at the end and still claim. The token binds difficulty + weekly mutator +
+ * start time + a random run id (`rid`) so the POST handler can:
  *   1. reject scores that never started a run on this server
  *   2. recompute score from claimed stats with the server's mutator
  *   3. compare claimed game-time against wall clock since issue
+ *   4. accept each run exactly once (rid is consumed on claim)
  *
- * Tokens are HMAC-signed (same secret family as leaderboard nonces) and
- * expire after the run clock plus a pause buffer — no server-side store.
+ * Tokens are HMAC-signed and expire after the run clock plus a buffer.
  */
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
+import { bytesToHex, randomBytes, utf8ToBytes } from "@noble/hashes/utils.js";
+import { SECRET_OK, deriveKey } from "@/lib/serverSecret";
 import {
   RUN_SECONDS,
   activeMutator,
@@ -20,29 +22,21 @@ import {
   type DifficultyId,
 } from "@/lib/scoreFormula";
 
-const RAW =
-  process.env["x1_world_new_SUPABASE_SERVICE_ROLE_KEY"] ??
-  process.env.SUPABASE_SERVICE_ROLE_KEY ??
-  "";
-
-const SECRET_OK = !!RAW || process.env.NODE_ENV !== "production";
-
-const RUN_KEY = hmac(
-  sha256,
-  utf8ToBytes(RAW || "x1world-dev-nonce-key"),
-  utf8ToBytes("x1world/run-token/v1"),
-);
+const RUN_KEY = deriveKey("x1world/run-token/v1");
 
 /** Pause / end-screen buffer beyond the run clock before the token expires. */
-const PAUSE_BUFFER_SEC = 15 * 60;
+const PAUSE_BUFFER_SEC = 30 * 60;
 
 export type RunClaims = {
-  v: 1;
+  v: 2;
+  rid: string;
   startedAt: number;
   difficulty: DifficultyId;
   mutatorId: string;
   exp: number;
 };
+
+const DIFFS: readonly string[] = ["normal", "hard", "cursed"];
 
 function b64url(bytes: Uint8Array): string {
   let s = "";
@@ -72,11 +66,12 @@ export function issueRunToken(difficulty: DifficultyId, now = Date.now()): {
   claims: RunClaims;
 } | null {
   if (!SECRET_OK) return null;
-  if (!["normal", "hard", "cursed"].includes(difficulty)) return null;
+  if (!DIFFS.includes(difficulty)) return null;
   const mutator = activeMutator(new Date(now));
   const ttlSec = RUN_SECONDS * mutator.timeMult + PAUSE_BUFFER_SEC;
   const claims: RunClaims = {
-    v: 1,
+    v: 2,
+    rid: bytesToHex(randomBytes(8)),
     startedAt: now,
     difficulty,
     mutatorId: mutator.id,
@@ -101,8 +96,8 @@ export function verifyRunToken(
   } catch {
     return { error: "invalid_token" };
   }
-  if (claims.v !== 1) return { error: "invalid_token" };
-  if (!["normal", "hard", "cursed"].includes(claims.difficulty)) return { error: "invalid_token" };
+  if (claims.v !== 2 || !/^[0-9a-f]{16}$/.test(String(claims.rid))) return { error: "invalid_token" };
+  if (!DIFFS.includes(claims.difficulty)) return { error: "invalid_token" };
   if (!mutatorById(claims.mutatorId)) return { error: "invalid_mutator" };
   if (!Number.isFinite(claims.startedAt) || !Number.isFinite(claims.exp)) return { error: "invalid_token" };
   if (now > claims.exp) return { error: "token_expired" };

@@ -2,8 +2,7 @@
 
 import { HEX, rgba } from "@/lib/theme";
 
-import { useRef, useMemo } from "react";
-import { useFrame } from "@react-three/fiber";
+import { useMemo } from "react";
 import * as THREE from "three";
 import { monoFont } from "@/lib/canvasFont";
 
@@ -70,51 +69,28 @@ function getGlitchTexture() {
   return glitchTex;
 }
 
-// rising fee readouts for the Gas Wisp's chest ticker — cycled in useFrame
-let gweiTexes: THREE.CanvasTexture[] | null = null;
-function getGweiTexes() {
-  if (gweiTexes) return gweiTexes;
-  gweiTexes = ["212", "487", "990"].map((n) => {
-    const c = document.createElement("canvas");
-    c.width = 256;
-    c.height = 128;
-    const ctx = c.getContext("2d")!;
-    ctx.fillStyle = rgba(HEX.gweiBack, 0.9);
-    ctx.beginPath();
-    ctx.roundRect(28, 14, 200, 100, 16);
-    ctx.fill();
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.font = monoFont(900, 56);
-    ctx.fillStyle = HEX.gweiText;
-    ctx.fillText(`▲${n}`, 128, 50);
-    ctx.font = monoFont(700, 24);
-    ctx.fillStyle = rgba(HEX.gweiTextDim, 0.8);
-    ctx.fillText("GWEI", 128, 92);
-    return new THREE.CanvasTexture(c);
-  });
-  return gweiTexes;
-}
-
-// soft radial puff for the Gas Wisp smoke — white-hot center, amber falloff,
-// feathered alpha. Tinted per-sprite so the lead puff burns cyan-hot.
-let wispPuffTex: THREE.CanvasTexture | null = null;
-function getWispPuffTexture() {
-  if (wispPuffTex) return wispPuffTex;
+// the Gas Wisp's chest ticker: a spiking fee readout
+let gweiTex: THREE.CanvasTexture | null = null;
+function getGweiTexture() {
+  if (gweiTex) return gweiTex;
   const c = document.createElement("canvas");
-  c.width = 128;
+  c.width = 256;
   c.height = 128;
   const ctx = c.getContext("2d")!;
-  const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 58);
-  g.addColorStop(0, "rgba(255,255,255,0.95)");
-  g.addColorStop(0.18, "rgba(255,228,158,0.75)");
-  g.addColorStop(0.45, "rgba(245,169,75,0.35)");
-  g.addColorStop(0.75, "rgba(245,169,75,0.08)");
-  g.addColorStop(1, "rgba(245,169,75,0)");
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 128, 128);
-  wispPuffTex = new THREE.CanvasTexture(c);
-  return wispPuffTex;
+  ctx.fillStyle = rgba(HEX.gweiBack, 0.9);
+  ctx.beginPath();
+  ctx.roundRect(28, 14, 200, 100, 16);
+  ctx.fill();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = monoFont(900, 56);
+  ctx.fillStyle = HEX.gweiText;
+  ctx.fillText("▲990", 128, 50);
+  ctx.font = monoFont(700, 24);
+  ctx.fillStyle = rgba(HEX.gweiTextDim, 0.8);
+  ctx.fillText("GWEI", 128, 92);
+  gweiTex = new THREE.CanvasTexture(c);
+  return gweiTex;
 }
 
 // low-frequency weave texture for the Rug Mob body — reads as fabric, not
@@ -139,33 +115,21 @@ function getRugTexture() {
 
 /**
  * Crypto-native enemy cast, all procedural (built ~1 unit tall/long; the
- * pool wrapper scales them). The sync loop drives position/facing/wobble;
- * these stay static internally. +Z faces the ninja.
+ * instanced batch scales them). They are baked into instanced geometry
+ * (components/game/render/Batches.tsx), so they must stay static internally
+ * — animate the whole body through the pose, never a child. +Z faces the ninja.
  */
 
-/** Compound eyes with a digital glitch flicker — reads as "exploit" at distance. */
+/** Compound eyes — a steady cyan glow (the old 22 Hz flicker strobed). */
 function BugEyes() {
-  const left = useRef<THREE.Mesh>(null);
-  const right = useRef<THREE.Mesh>(null);
-  useFrame((state) => {
-    if (!left.current || !isShown(left.current)) return;
-    const t = state.clock.elapsedTime;
-    const pulse = 1.5 + Math.sin(t * 22) * 0.35 + (Math.sin(t * 47) > 0.92 ? 0.8 : 0);
-    for (const ref of [left, right]) {
-      const m = ref.current?.material as THREE.MeshStandardMaterial | undefined;
-      if (m) m.emissiveIntensity = pulse;
-    }
-  });
   return (
     <>
-      <mesh ref={left} position={[0.1, 0.08, 0.44]}>
-        <sphereGeometry args={[0.085, 8, 8]} />
-        <meshStandardMaterial color={HEX.crimson} emissive={HEX.cyanHot} emissiveIntensity={1.8} toneMapped={false} />
-      </mesh>
-      <mesh ref={right} position={[-0.1, 0.08, 0.44]}>
-        <sphereGeometry args={[0.085, 8, 8]} />
-        <meshStandardMaterial color={HEX.crimson} emissive={HEX.cyanHot} emissiveIntensity={1.8} toneMapped={false} />
-      </mesh>
+      {[-1, 1].map((s) => (
+        <mesh key={s} position={[s * 0.1, 0.08, 0.44]}>
+          <sphereGeometry args={[0.085, 8, 8]} />
+          <meshStandardMaterial color={HEX.crimson} emissive={HEX.cyanHot} emissiveIntensity={1.4} toneMapped={false} />
+        </mesh>
+      ))}
     </>
   );
 }
@@ -203,7 +167,7 @@ export function BugMob() {
         <sphereGeometry args={[0.14, 10, 10]} />
         <meshStandardMaterial color={HEX.bugHead} roughness={0.45} />
       </mesh>
-      {/* compound eyes — chromatic glitch pulse */}
+      {/* compound eyes */}
       <BugEyes />
       {/* mandibles — pincers curving inward */}
       {[-1, 1].map((s) => (
@@ -238,63 +202,10 @@ export function BugMob() {
   );
 }
 
-/** True only when the object and all its ancestors are visible — pooled mobs
- *  sit in a `visible={false}` group when dead, and useFrame still ticks. */
-function isShown(o: THREE.Object3D | null): boolean {
-  for (let n = o; n; n = n.parent) if (!n.visible) return false;
-  return true;
-}
-
 /** GAS WISP — a fee spike come alive: a little flame-ghost, not a cone. */
 export function GasWisp() {
-  // dissipating gas cloud: puffs rise off the wisp, swell, fade, and billow
-  const root = useRef<THREE.Group>(null);
-  const smoke = useRef<(THREE.Sprite | null)[]>([]);
-  const ticker = useRef<THREE.MeshBasicMaterial>(null);
-  const tickerIdx = useRef(-1);
-  useFrame((state) => {
-    if (!isShown(root.current)) return; // skip the math while dead/off-screen
-    const t = state.clock.elapsedTime;
-    // the fee ticker climbs — 212 → 487 → 990 gwei, then rolls over
-    const idx = Math.floor(t * 1.6) % 3;
-    if (ticker.current && idx !== tickerIdx.current) {
-      tickerIdx.current = idx;
-      ticker.current.map = getGweiTexes()[idx];
-      ticker.current.needsUpdate = true;
-    }
-    for (let i = 0; i < 4; i++) {
-      const m = smoke.current[i];
-      if (!m) continue;
-      const ph = (t * 0.45 + i / 4) % 1; // staggered 0..1 loops
-      m.position.set(
-        Math.sin((t + i * 2.3) * 1.6) * 0.1,
-        0.15 + ph * 0.6,
-        -0.08 + Math.cos((t + i * 1.7) * 1.3) * 0.08,
-      );
-      const sc = 0.22 + ph * 0.58;
-      m.scale.set(sc, sc, 1);
-      m.updateMatrix(); // pool children are matrix-frozen — compose by hand
-      const mat = m.material as THREE.SpriteMaterial;
-      mat.opacity = 0.32 * (1 - ph);
-      mat.rotation = t * (0.8 + i * 0.3) + i * 1.7;
-    }
-  });
   return (
-    <group ref={root} position={[0, 0.34, 0]}>
-      {/* rising smoke puffs — soft billboards instead of low-poly spheres */}
-      {Array.from({ length: 4 }).map((_, i) => (
-        <sprite key={`s${i}`} ref={(el) => { smoke.current[i] = el; }}>
-          <spriteMaterial
-            map={getWispPuffTexture()}
-            color={i === 0 ? HEX.cyanHot : HEX.wispAmber}
-            transparent
-            opacity={0}
-            depthWrite={false}
-            blending={THREE.AdditiveBlending}
-            toneMapped={false}
-          />
-        </sprite>
-      ))}
+    <group position={[0, 0.34, 0]}>
       {/* jagged dorsal fin: a gwei candle-spike riding the wisp's back */}
       <mesh position={[0, 0.36, -0.08]} rotation={[-0.35, 0, 0]} scale={[0.06, 0.32, 0.14]}>
         <coneGeometry args={[1, 1, 3]} />
@@ -336,12 +247,11 @@ export function GasWisp() {
         <meshStandardMaterial color={HEX.gweiBack} roughness={0.4} />
       </mesh>
       {/* live fee readout on the chest — the "spike" told as a number,
-          not a word label (map cycled by the useFrame above) */}
+          not a word label */}
       <mesh position={[0, -0.12, 0.28]} rotation={[-0.15, 0, 0]}>
         <planeGeometry args={[0.4, 0.2]} />
         <meshBasicMaterial
-          ref={ticker}
-          map={getGweiTexes()[0]}
+          map={getGweiTexture()}
           transparent
           depthWrite={false}
           toneMapped={false}
@@ -380,19 +290,8 @@ function wavyBox(w: number, h: number, d: number, freq = 2.2, amp = 0.045) {
 }
 
 /** THE RUG — a possessed flying carpet mid-strike: frozen wave body, uneven
- *  hand-tied fringe, eyes glaring over the leading edge. Trailing edge billows
- *  in useFrame so the pull reads as cloth, not a plank. */
+ *  hand-tied fringe, eyes glaring over the leading edge. */
 export function RugMob() {
-  const root = useRef<THREE.Group>(null);
-  const trail = useRef<THREE.Mesh>(null);
-  useFrame((state) => {
-    if (!isShown(root.current)) return;
-    const t = state.clock.elapsedTime;
-    if (trail.current) {
-      trail.current.rotation.x = -0.12 + Math.sin(t * 5.5) * 0.1;
-      trail.current.scale.y = 1 + Math.sin(t * 6.2 + 0.4) * 0.18;
-    }
-  });
   const RUG = HEX.rugCrimson;
   const RUG_DARK = HEX.rugCrimsonDark;
   const TRIM = HEX.gold;
@@ -401,7 +300,7 @@ export function RugMob() {
   // deterministic hand-tied fringe variation (avoids impure random in render)
   const tasselJitter = TASSEL_JITTER;
   return (
-    <group ref={root} position={[0, 0.1, 0]}>
+    <group position={[0, 0.1, 0]}>
       {/* carpet body — gentle frozen wave instead of dead-flat boxes */}
       <mesh position={[0, 0.02, -0.4]} geometry={bodyGeo}>
         <meshStandardMaterial map={getRugTexture()} color={RUG} roughness={0.88} />
@@ -410,7 +309,7 @@ export function RugMob() {
         <meshStandardMaterial map={getRugTexture()} color={RUG_DARK} roughness={0.88} />
       </mesh>
       {/* billowing trailing edge — the cloth wake behind the pull */}
-      <mesh ref={trail} position={[0, 0.05, -0.88]} rotation={[-0.15, 0, 0]}>
+      <mesh position={[0, 0.05, -0.88]} rotation={[-0.15, 0, 0]}>
         <planeGeometry args={[0.76, 0.2, 10, 2]} />
         <meshStandardMaterial
           map={getRugTexture()}

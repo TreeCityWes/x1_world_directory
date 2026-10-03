@@ -109,9 +109,9 @@ try {
       return !!b;
     }, pattern);
 
-  // menu is the landing experience — the big CTA starts with ▶
+  // menu is the landing experience — one primary "Play" CTA
   await page.waitForFunction(
-    () => [...document.querySelectorAll("button")].some((b) => /▶\s*start/i.test(b.textContent)),
+    () => [...document.querySelectorAll("button")].some((b) => /^\s*play\s*$/i.test(b.textContent)),
     undefined,
     { timeout: 30_000 },
   );
@@ -127,7 +127,7 @@ try {
   const jackSelected = await clickButton("Jack Levin");
   if (!jackSelected) note("Jack roster card not found — running default character");
 
-  if (!(await clickButton("start\\s+(normal|hard|cursed)\\s+run"))) {
+  if (!(await clickButton("^\\s*play\\s*$"))) {
     // dump state — a missing asset 404 escalates to Next's error page here
     const body = await page.evaluate(() => document.body.innerText.slice(0, 200));
     throw new Error(`start button vanished; body: ${body}; errors: ${JSON.stringify(pageErrors)}`);
@@ -237,6 +237,25 @@ try {
   else pass(`rigged gait animates (bone spread ${gait.spread.toFixed(2)} rad)`);
   await page.keyboard.up("w");
 
+  // crowds render through InstancedMesh batches — once mobs are alive, at
+  // least one batch must be drawing instances
+  const batched = await page
+    .waitForFunction(
+      () => {
+        let live = 0;
+        window.__x1dbg.scene.traverse((o) => {
+          if (o.isInstancedMesh && o.visible && o.count > 0) live = Math.max(live, o.count);
+        });
+        return live || null;
+      },
+      undefined,
+      { timeout: 30_000, polling: 500 },
+    )
+    .then((h) => h.jsonValue())
+    .catch(() => 0);
+  if (!batched) fail("no instanced batch drew anything after 30s of play");
+  else pass(`instanced batches draw (${batched} instances in the busiest batch)`);
+
   // Mobile contract: the primary action is visible immediately, the default
   // Ninja does not fetch other heroes, and active play owns the full viewport.
   const mobile = await browser.newPage({
@@ -252,7 +271,7 @@ try {
   await mobile.goto(URL, { waitUntil: "networkidle", timeout: 30_000 });
   const mobileMenu = await mobile.evaluate(() => {
     const start = [...document.querySelectorAll("button")].find(
-      (b) => /start normal run/i.test(b.textContent) && b.getBoundingClientRect().height > 0,
+      (b) => /^\s*play\s*$/i.test(b.textContent) && b.getBoundingClientRect().height > 0,
     );
     const rect = start?.getBoundingClientRect();
     const resources = performance.getEntriesByType("resource");
@@ -282,7 +301,7 @@ try {
 
   const mobileStarted = await mobile.evaluate(() => {
     const start = [...document.querySelectorAll("button")].find(
-      (b) => /start normal run/i.test(b.textContent) && b.getBoundingClientRect().height > 0,
+      (b) => /^\s*play\s*$/i.test(b.textContent) && b.getBoundingClientRect().height > 0,
     );
     start?.click();
     return !!start;
@@ -341,7 +360,7 @@ try {
   await capyPage.waitForTimeout(400);
   const capySelected = await capyPage.evaluate(() => {
     const card = [...document.querySelectorAll("button")].find((b) =>
-      /CAPY\s*Tank Validator/i.test(b.textContent),
+      /CAPY\s*$/.test(b.textContent),
     );
     card?.click();
     return !!card;

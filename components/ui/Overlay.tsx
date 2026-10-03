@@ -3,6 +3,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useWorld } from "@/lib/store";
 import { useGame } from "@/lib/gameStore";
+import { watchWalletProvider } from "@/lib/profile";
 import {
   isMuted,
   isMusicMuted,
@@ -17,50 +18,96 @@ import FocusHeader from "@/components/ui/FocusHeader";
 import ArrivalIntro from "@/components/ui/ArrivalIntro";
 import TouchPad from "@/components/ui/TouchPad";
 import GameHUD from "@/components/game/GameHUD";
+import { BigWorldHUD } from "@/components/game/hud/BigWorldHUD";
+import { BIG } from "@/lib/game/scale";
+
+/** Explore-mode chrome: back to the game, sound, wordmark, directory link. */
+function ExploreChrome() {
+  const muted = useSyncExternalStore(subscribeMute, isMuted, () => false);
+  const musicMuted = useSyncExternalStore(subscribeMusicMute, isMusicMuted, () => false);
+
+  return (
+    <>
+      <div className="pointer-events-auto absolute left-4 top-3 flex items-center gap-3">
+        <button type="button" onClick={() => useGame.getState().openMenu()} className="btn btn-primary">
+          ⚔ Play the game
+        </button>
+        <p className="text-xs text-ink-dim max-md:hidden">WASD to walk · drag to spin · E to lock</p>
+      </div>
+      <div className="pointer-events-auto absolute right-4 top-3 flex gap-1">
+        <button
+          type="button"
+          onClick={() => toggleMute()}
+          aria-pressed={!muted}
+          className="btn btn-ghost !min-h-9 text-sm"
+        >
+          Sound {muted ? "off" : "on"}
+        </button>
+        <button
+          type="button"
+          onClick={() => toggleMusicMute()}
+          aria-pressed={!musicMuted}
+          className="btn btn-ghost !min-h-9 text-sm"
+        >
+          Music {musicMuted ? "off" : "on"}
+        </button>
+      </div>
+
+      <div className="absolute bottom-4 left-5 max-md:bottom-3">
+        <p className="font-display text-5xl font-bold leading-none tracking-tighter max-md:text-2xl">
+          x1<span className="text-gold">.world</span>
+        </p>
+        <p className="mt-1 text-xs text-ink-dim/70 max-md:hidden">
+          Unofficial fan experience · not affiliated with the X1 Foundation
+        </p>
+      </div>
+      <a
+        href="#directory"
+        className="pointer-events-auto absolute bottom-4 left-1/2 -translate-x-1/2 text-xs text-ink-dim transition-colors hover:text-ink max-md:hidden"
+      >
+        Ecosystem directory ↓
+      </a>
+      <a
+        href="https://x1.ninja"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="pointer-events-auto absolute bottom-4 right-5 text-xs text-ink-dim transition-colors hover:text-ink max-md:hidden"
+      >
+        x1.ninja ↗
+      </a>
+      <FocusHeader />
+    </>
+  );
+}
 
 /**
- * HUD for the LEFT screen: EXPLORE/SURVIVE tabs, wordmark, hints, focus
- * header (explore) or game HUD (survive). E locks focus, Esc releases /
- * quits a run.
+ * Everything drawn over the world canvas. Keys: E locks a project (explore),
+ * P/Esc pause and resume, Esc leaves the results screen.
  */
 export default function Overlay() {
   const mode = useGame((s) => s.mode);
-  const openMenu = useGame((s) => s.openMenu);
-  const mutedUi = useSyncExternalStore(subscribeMute, isMuted, () => false);
-  const musicMutedUi = useSyncExternalStore(subscribeMusicMute, isMusicMuted, () => false);
-  // active run (playing or mid level-up) — mobile top chrome collapses to a
-  // single row here; the pause menu is the exit, so the mode tabs step aside
-  const inRun = mode === "play" || mode === "levelup";
 
-  // start ambient when leaving menu (explore / play / …). Start button also
-  // calls startMusic() so AudioContext unlocks on a clear user gesture.
+  // ambient bed starts once the player leaves the title (the Play button also
+  // calls startMusic() so the AudioContext unlocks on a real gesture)
   useEffect(() => {
     if (mode !== "menu") startMusic();
   }, [mode]);
 
+  // one wallet listener for the whole app (account switches, disconnects)
+  useEffect(() => watchWalletProvider(), []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (isTyping(e)) return; // typing a name — E/Esc are letters, not commands
+      if (isTyping(e)) return; // typing a name — letters, not commands
       const world = useWorld.getState();
       const game = useGame.getState();
       if (e.code === "KeyE" && game.mode === "explore" && world.nearId) world.select(world.nearId);
-      // P (or Esc) toggles pause — an interruption never costs the run
-      if (e.code === "KeyP") {
+      if (e.code === "KeyP" || e.code === "Escape") {
         if (game.mode === "play") game.pause();
         else if (game.mode === "paused") game.resume();
-      }
-      if (e.code === "Escape") {
-        if (game.mode === "play") {
-          game.pause();
-        } else if (game.mode === "paused") {
-          game.resume();
-        } else if (game.mode === "won" || game.mode === "dead" || game.mode === "timeup") {
-          // keep finalScore claimable on the menu — don't dump to explore
-          game.openMenu();
-        } else if (game.mode === "menu") {
-          game.quit();
-        } else {
-          world.select(null);
+        else if (e.code === "Escape") {
+          if (game.mode === "won" || game.mode === "dead" || game.mode === "timeup") game.openMenu();
+          else if (game.mode === "explore") world.select(null);
         }
       }
     };
@@ -70,122 +117,11 @@ export default function Overlay() {
 
   return (
     <div className="pointer-events-none absolute inset-0 z-40">
-      {/* mode tabs — big, bright, unmissable. Mobile hides these during an
-          active run: the top chrome is one compact row, and leaving a run
-          goes through pause (esc/tap pause -> abandon run), not this tab. */}
-      <div
-        className={`pointer-events-auto absolute left-4 top-3 flex gap-2 ${inRun ? "max-md:hidden" : ""}`}
-      >
-        <button
-          onClick={() => {
-            if (inRun) useGame.getState().pause();
-            else if (mode === "explore") openMenu();
-          }}
-          className={`rounded-xl border px-4 py-2 font-mono text-sm font-bold uppercase tracking-[0.14em] backdrop-blur transition-all hover:-translate-y-0.5 max-md:px-3 max-md:text-xs ${
-            mode !== "explore"
-              ? "border-gold bg-gradient-to-b from-[#ffd97a] to-[#c9921e] text-space"
-              : "animate-pulse border-gold/60 bg-space/70 text-gold hover:animate-none hover:border-gold"
-          }`}
-        >
-          {inRun ? "⏸ pause" : "⚔ game"}
-        </button>
-        <button
-          onClick={() => {
-            const g = useGame.getState();
-            // never abandon a LIVE run in one click — pause into the
-            // resume/abandon choice; from end-of-run, keep the score on menu
-            if (g.mode === "play") g.pause();
-            else if (g.mode === "won" || g.mode === "dead" || g.mode === "timeup") {
-              startMusic();
-              g.openMenu();
-            } else if (g.mode !== "explore") {
-              startMusic();
-              g.quit();
-            }
-          }}
-          className={`rounded-xl border px-4 py-2 font-mono text-sm font-bold uppercase tracking-[0.14em] backdrop-blur transition-all hover:-translate-y-0.5 max-md:px-3 max-md:text-xs ${
-            mode === "explore"
-              ? "border-cyan bg-gradient-to-b from-[#39c7f5] to-[#1e6fff] text-white"
-              : "border-white/20 bg-space/70 text-ink-dim hover:border-cyan/70 hover:text-cyan"
-          }`}
-        >
-          ◉ explore
-        </button>
-      </div>
-
-      {/* controls hint — below the tabs (explore only; the run HUD covers play) */}
-      {mode === "explore" && (
-        <>
-          <p className="absolute left-4 top-14 font-mono text-[10px] uppercase tracking-[0.14em] text-ink-dim max-md:hidden">
-            keyboard:{" "}
-            <span className="rounded border border-gold/60 px-1 py-0.5 text-gold">wasd</span> run the
-            world
-          </p>
-          <p className="absolute left-4 top-14 whitespace-nowrap font-mono text-[9px] uppercase tracking-[0.14em] text-ink-dim md:hidden">
-            drag to spin · pad to run
-          </p>
-        </>
-      )}
-
-      {/* bottom-right: the x1.ninja spot (explore only) */}
-      {mode === "explore" && (
-        <a
-          href="https://x1.ninja"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="pointer-events-auto absolute bottom-4 right-5 font-mono text-[10px] uppercase tracking-[0.14em] text-ink-dim transition-colors hover:text-gold max-md:hidden"
-        >
-          watch <span className="text-gold">x1 ninja</span> run the world —{" "}
-          <span className="text-cyan underline decoration-dotted underline-offset-2">x1.ninja</span>{" "}
-          ↗
-        </a>
-      )}
-
-      <h1
-        className={`font-display absolute bottom-6 left-5 text-5xl font-bold leading-none tracking-tighter max-md:bottom-3 max-md:text-2xl md:text-6xl ${
-          mode !== "explore" ? "max-md:hidden" : ""
-        }`}
-      >
-        x1<span className="text-gold">.world</span>
-      </h1>
-      <p className="absolute bottom-1.5 left-5 font-mono text-[9px] uppercase tracking-[0.14em] text-ink-dim/50 max-md:hidden">
-        unofficial fan experience · not affiliated with x1 foundation
-      </p>
-
-      {/* audio toggles — top-right so they're always easy to find. On mobile
-          during an active run the run ribbon already carries these. */}
-      <div
-        className={`pointer-events-auto absolute right-4 top-14 flex gap-1 rounded-md border border-white/15 bg-space/70 p-1 backdrop-blur transition-colors hover:border-gold/60 ${
-          inRun ? "max-md:hidden" : ""
-        }`}
-      >
-        <button
-          onClick={() => toggleMute()}
-          aria-label={mutedUi ? "unmute sfx" : "mute sfx"}
-          title={mutedUi ? "unmute sfx" : "mute sfx"}
-          className={`rounded px-2.5 py-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.14em] transition-colors ${
-            mutedUi ? "text-ink-dim" : "text-gold"
-          }`}
-        >
-          {mutedUi ? "sfx✕" : "sfx♪"}
-        </button>
-        <button
-          onClick={() => toggleMusicMute()}
-          aria-label={musicMutedUi ? "unmute music" : "mute music"}
-          title={musicMutedUi ? "unmute music" : "mute music"}
-          className={`rounded px-2.5 py-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.14em] transition-colors ${
-            musicMutedUi ? "text-ink-dim" : "text-cyan"
-          }`}
-        >
-          {musicMutedUi ? "mus✕" : "mus♫"}
-        </button>
-      </div>
-
-      {mode === "explore" && <FocusHeader />}
+      {mode === "explore" && <ExploreChrome />}
       <ArrivalIntro />
       <GameHUD />
-
       <TouchPad />
+      {BIG && <BigWorldHUD />}
     </div>
   );
 }

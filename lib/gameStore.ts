@@ -4,7 +4,8 @@ import { create } from "zustand";
 import { sfx } from "@/lib/sound";
 import { preloadCharacterModel } from "@/lib/preloadCharacter";
 import { CHARACTERS, type CharacterId } from "@/lib/characters";
-import { beginRun, submitScore, type RunProof } from "@/lib/leaderboard";
+import { beginRun, claimRun, type RunProof } from "@/lib/leaderboard";
+import { BIG, SITE_GOAL } from "@/lib/game/scale";
 import { useProfile } from "@/lib/profile";
 import { moveState } from "@/lib/gameState";
 import {
@@ -18,6 +19,8 @@ import {
 } from "@/lib/scoreFormula";
 
 export { RUN_SECONDS, activeMutator };
+
+const TOTAL_SITES = SITE_GOAL;
 export type { DifficultyId, Mutator };
 
 /**
@@ -210,6 +213,17 @@ export const run = {
   kindCaptures: {} as Record<string, number>,
   speedMult: 1, // consumed by the planet movement controller
   lastHitAt: -10,
+  // big world: dash (Space/Shift). dashAt = start of the last dash, i-frames
+  // run past the burst so a dodge through a crowd is safe
+  dashAt: -10,
+  dashReadyAt: 0,
+  iframesUntil: 0,
+  // big world: camera kick (charger hits, captures). kickX/kickZ = world-space
+  // shove direction on the ground plane; Rig reads these
+  kickAt: -10,
+  kickAmp: 0,
+  kickX: 0,
+  kickZ: 0,
   killedBy: "", // flavor id of the last thing that bit us
   finalBossAlive: false,
   /** any block boss (whale/nemesis) currently on the field */
@@ -222,8 +236,6 @@ export const run = {
   timeMult: 1,
   scoreMult: 1,
   rng: mulberry32(dailySeed()),
-  /** run.t clock — brief slow-mo beat on site capture */
-  captureSlowUntil: 0,
 };
 
 export function charDef() {
@@ -250,6 +262,11 @@ export function resetRun(diff?: DifficultyId, character?: CharacterId) {
   run.kindCaptures = {};
   run.speedMult = 1;
   run.lastHitAt = -10;
+  run.dashAt = -10;
+  run.dashReadyAt = 0;
+  run.iframesUntil = 0;
+  run.kickAt = -10;
+  run.kickAmp = 0;
   run.killedBy = "";
   run.finalBossAlive = false;
   run.bossAlive = false;
@@ -258,7 +275,6 @@ export function resetRun(diff?: DifficultyId, character?: CharacterId) {
   run.timeMult = run.mutator.timeMult;
   run.scoreMult = run.mutator.scoreMult;
   run.rng = mulberry32(dailySeed());
-  run.captureSlowUntil = 0;
 
   // weekly mutator: bonus starting levels
   const bonusLevels = run.mutator.startLevel ?? 0;
@@ -307,36 +323,46 @@ function snapshotStats(win: boolean): RunStats {
   };
 }
 
-/** Server-issued proof for the active / just-ended ranked run (SEC-01). */
-let runProof: RunProof | null = null;
+/**
+ * A finished run waiting to be claimed on the leaderboard. Survives a refresh
+ * (sessionStorage) and returning to the menu; a new run replaces it.
+ */
+export type PendingRun = {
+  score: number;
+  diff: DifficultyId;
+  stats: RunStats;
+  /** server run token minted at run start — null until/unless it arrived */
+  proof: RunProof | null;
+  /** an inscription that landed but whose post failed — re-post, don't re-sign */
+  txSig?: string;
+  claimed?: { verified: boolean; txSig?: string };
+};
 
-function ensureRunProof(difficulty: DifficultyId): Promise<RunProof | null> {
-  if (runProof && runProof.difficulty === difficulty) return Promise.resolve(runProof);
-  return beginRun(difficulty).then((proof) => {
-    if (proof && run.difficulty === proof.difficulty) runProof = proof;
-    return runProof;
-  });
+export type ClaimState = { k: "idle" | "busy" | "done" | "error"; msg?: string };
+
+const PENDING_KEY = "x1world_pending_run";
+
+/** Token for the run in progress, requested the moment it starts. */
+let proofPromise: Promise<RunProof | null> = Promise.resolve(null);
+
+function savePending(p: PendingRun | null) {
+  if (typeof window === "undefined") return;
+  try {
+    if (p) sessionStorage.setItem(PENDING_KEY, JSON.stringify(p));
+    else sessionStorage.removeItem(PENDING_KEY);
+  } catch {
+    // storage blocked — the claim still works until the tab closes
+  }
 }
 
-async function postRanked(score: number, stats: RunStats, set: (p: Partial<{ scoreSubmit: "" | "sending" | "ok" | "fail" }>) => void) {
-  const pd = useProfile.getState();
-  if (!pd.name.trim() || !pd.wallet) return false;
-  const proof = await ensureRunProof(run.difficulty);
-  if (!proof) {
-    set({ scoreSubmit: "fail" });
-    return false;
+function loadPending(): PendingRun | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const p = JSON.parse(sessionStorage.getItem(PENDING_KEY) ?? "null") as PendingRun | null;
+    return p && p.score > 0 && p.stats ? p : null;
+  } catch {
+    return null;
   }
-  const ok = await submitScore({
-    name: pd.name,
-    wallet: pd.wallet,
-    score,
-    diff: run.difficulty,
-    stats,
-    runToken: proof.token,
-    startedAt: proof.startedAt,
-  });
-  set({ scoreSubmit: ok ? "ok" : "fail" });
-  return ok;
 }
 
 // derived combat numbers (upgrades + timed powerups)
@@ -427,25 +453,23 @@ type GameStore = {
   newPb: boolean;
   character: CharacterId;
   setCharacter: (c: CharacterId) => void;
+  /** score of the run that just ended (0 = none) */
   finalScore: number;
-  /** difficulty of the run finalScore came from — survives openMenu/resetRun */
-  finalDiff: DifficultyId;
   /** boss entrance nameplate — set by the game loop, shown ~3s by the HUD */
   bossCard: string;
   bossCardAt: number;
-  /** leaderboard submit status for the end screens */
-  scoreSubmit: "" | "sending" | "ok" | "fail";
-  /** stats snapshot for ranked retry (bound to the ended run) */
-  finalStats: RunStats | null;
-  /** late ranked submission — a run that ended before name+wallet were set
-   *  can still post until the next run starts */
-  retrySubmit: () => void;
+  /** the last finished run, until claimed or replaced by a new run */
+  pending: PendingRun | null;
+  claimState: ClaimState;
+  /** post the pending run to the leaderboard — one wallet prompt */
+  claim: () => Promise<void>;
   start: (diff?: DifficultyId) => void;
   openMenu: () => void;
   pause: () => void;
   resume: () => void;
   quit: () => void;
   deathCause: string;
+  endRun: (kind: "dead" | "timeup" | "won") => void;
   die: () => void;
   timeUp: () => void;
   win: () => void;
@@ -522,38 +546,25 @@ export const useGame = create<GameStore>((set, get) => ({
   pb: readPb(readSavedCharacter(), run.difficulty),
   newPb: false,
   finalScore: 0,
-  finalDiff: "normal",
   bossCard: "",
   bossCardAt: 0,
-  scoreSubmit: "",
-  finalStats: null,
+  pending: loadPending(),
+  claimState: { k: "idle" },
   deathCause: "",
   start: (diff) => {
     resetRun(diff ?? run.difficulty, get().character);
-    runProof = null;
     const difficulty = diff ?? run.difficulty;
-    // mint SEC-01 run token only for ranked intent (wallet present) — guests
-    // keep local bests and must not trip console 4xx/5xx noise on start
-    const wallet = useProfile.getState().wallet;
-    if (wallet) {
-      void beginRun(difficulty).then((proof) => {
-        if (proof && run.difficulty === proof.difficulty) runProof = proof;
-      });
-    }
-    // selection bugs are invisible without this — one line per run start
-    console.info("[x1:run]", {
-      selectedCharacterId: get().character,
-      spawnedCharacterId: run.character,
-      startingWeaponId: charDef().weapon.kind,
-      activeWeapons: [charDef().weapon.name],
-      maxHp: run.maxHp,
-      difficulty: run.difficulty,
-    });
+    // every run gets a server token up front, so the player can connect a
+    // wallet at the end and still claim (a token minted at claim time would
+    // fail the server's wall-clock check)
+    // (the big-world prototype is unranked: no token, nothing to claim)
+    proofPromise = BIG ? Promise.resolve(null) : beginRun(difficulty).then((proof) => (proof && proof.difficulty === difficulty ? proof : null));
     const best =
       typeof window !== "undefined" ? Number(localStorage.getItem(BEST_KEY) ?? 0) : 0;
     const completed = readTutorialCompleted();
     const char = get().character;
-    // a new run supersedes the previous unposted score — retrySubmit ends here
+    // a new run supersedes the previous unclaimed score
+    savePending(null);
     set({
       mode: "play",
       hud: emptyHud(),
@@ -563,8 +574,8 @@ export const useGame = create<GameStore>((set, get) => ({
       best,
       pb: readPb(char, difficulty),
       finalScore: 0,
-      finalStats: null,
-      scoreSubmit: "",
+      pending: null,
+      claimState: { k: "idle" },
       newPb: false,
       tutorialPhase: completed ? "done" : "move",
       tutorialCompleted: completed,
@@ -588,118 +599,77 @@ export const useGame = create<GameStore>((set, get) => ({
     if (get().mode === "paused") set({ mode: "play" });
   },
   quit: () => set({ mode: "explore", activeSites: [], capturedIds: [], bossCard: "", bossCardAt: 0 }),
-  die: () => {
-    const score = runScore();
-    const stats = snapshotStats(false);
-    const prevPb = typeof window !== "undefined" ? readPb(run.character, run.difficulty) : 0;
+  endRun: (kind) => {
+    const win = kind === "won";
+    const score = runScore(win);
+    const stats = snapshotStats(win);
+    const diff = run.difficulty;
+    const prevPb = typeof window !== "undefined" ? readPb(run.character, diff) : 0;
     let best = 0;
-    if (typeof window !== "undefined") {
+    if (typeof window !== "undefined" && !BIG) {
       best = Math.max(score, Number(localStorage.getItem(BEST_KEY) ?? 0));
       localStorage.setItem(BEST_KEY, String(best));
-      writePb(run.character, run.difficulty, score);
+      writePb(run.character, diff, score);
     }
-    sfx.death();
-    const pd = useProfile.getState();
-    const ranked = !!pd.name.trim() && !!pd.wallet;
-    if (ranked) void postRanked(score, stats, set);
+    if (kind === "dead") sfx.death();
+    else sfx.win(); // the bell is the EXPECTED end — a flourish, not a sting
+    const pending: PendingRun | null = BIG ? null : { score, diff, stats, proof: null };
+    savePending(pending);
     set({
-      mode: "dead",
+      mode: kind,
       finalScore: score,
-      finalDiff: run.difficulty,
-      finalStats: stats,
       best,
-      pb: readPb(run.character, run.difficulty),
-      newPb: score > prevPb,
-      deathCause: run.killedBy,
-      scoreSubmit: ranked ? "sending" : "",
+      pb: readPb(run.character, diff),
+      newPb: !BIG && score > prevPb,
+      deathCause: kind === "dead" ? run.killedBy : "",
+      pending,
+      claimState: { k: "idle" },
       hud: emptyHud(),
     });
-  },
-  timeUp: () => {
-    // Time-attack ending: the clock ran out. Scores like a death (no conquest
-    // bonus — you only get that by actually finishing), but it's the EXPECTED
-    // way most runs end, so it gets its own neutral screen, not a death card.
-    const score = runScore();
-    const stats = snapshotStats(false);
-    const prevPb = typeof window !== "undefined" ? readPb(run.character, run.difficulty) : 0;
-    let best = 0;
-    if (typeof window !== "undefined") {
-      best = Math.max(score, Number(localStorage.getItem(BEST_KEY) ?? 0));
-      localStorage.setItem(BEST_KEY, String(best));
-      writePb(run.character, run.difficulty, score);
-    }
-    sfx.win(); // a "you made it to the bell" flourish, not the death sting
-    const pt = useProfile.getState();
-    const ranked = !!pt.name.trim() && !!pt.wallet;
-    if (ranked) void postRanked(score, stats, set);
-    set({
-      mode: "timeup",
-      finalScore: score,
-      finalDiff: run.difficulty,
-      finalStats: stats,
-      best,
-      pb: readPb(run.character, run.difficulty),
-      newPb: score > prevPb,
-      scoreSubmit: ranked ? "sending" : "",
-      hud: emptyHud(),
+    void proofPromise.then((proof) => {
+      const cur = get().pending;
+      if (!proof || !cur || cur !== pending) return;
+      const next = { ...cur, proof };
+      savePending(next);
+      set({ pending: next });
     });
   },
-  win: () => {
-    const score = runScore(true);
-    const stats = snapshotStats(true);
-    const prevPb = typeof window !== "undefined" ? readPb(run.character, run.difficulty) : 0;
-    let best = 0;
-    if (typeof window !== "undefined") {
-      best = Math.max(score, Number(localStorage.getItem(BEST_KEY) ?? 0));
-      localStorage.setItem(BEST_KEY, String(best));
-      writePb(run.character, run.difficulty, score);
+  die: () => get().endRun("dead"),
+  timeUp: () => get().endRun("timeup"),
+  win: () => get().endRun("won"),
+  claim: async () => {
+    const p = get().pending;
+    if (!p || p.claimed || get().claimState.k === "busy") return;
+    const name = useProfile.getState().name.trim();
+    if (!name) {
+      set({ claimState: { k: "error", msg: "pick a name first" } });
+      return;
     }
-    sfx.win();
-    const pw = useProfile.getState();
-    const ranked = !!pw.name.trim() && !!pw.wallet;
-    if (ranked) void postRanked(score, stats, set);
-    set({
-      mode: "won",
-      finalScore: score,
-      finalDiff: run.difficulty,
-      finalStats: stats,
-      best,
-      pb: readPb(run.character, run.difficulty),
-      newPb: score > prevPb,
-      scoreSubmit: ranked ? "sending" : "",
-      hud: emptyHud(),
+    set({ claimState: { k: "busy" } });
+    const proof = p.proof ?? (await proofPromise);
+    if (!proof) {
+      set({ claimState: { k: "error", msg: "this run wasn't registered with the server — play another to rank" } });
+      return;
+    }
+    const r = await claimRun({
+      name,
+      score: p.score,
+      diff: p.diff,
+      stats: p.stats,
+      proof,
+      totalSites: TOTAL_SITES,
+      txSig: p.txSig,
     });
-  },
-  retrySubmit: () => {
-    const { finalScore, finalDiff, finalStats, scoreSubmit } = get();
-    if (finalScore <= 0 || !finalStats || scoreSubmit === "ok" || scoreSubmit === "sending") return;
-    const p = useProfile.getState();
-    if (!p.name.trim() || !p.wallet) return;
-    set({ scoreSubmit: "sending" });
-    // use finalDiff for the proof — run.difficulty may have been reset by openMenu
-    void (async () => {
-      const proof =
-        runProof && runProof.difficulty === finalDiff
-          ? runProof
-          : await beginRun(finalDiff).then((p) => {
-              if (p) runProof = p;
-              return p;
-            });
-      if (!proof) {
-        set({ scoreSubmit: "fail" });
-        return;
-      }
-      const ok = await submitScore({
-        name: p.name,
-        wallet: p.wallet,
-        score: finalScore,
-        diff: finalDiff,
-        stats: finalStats,
-        runToken: proof.token,
-        startedAt: proof.startedAt,
-      });
-      set({ scoreSubmit: ok ? "ok" : "fail" });
-    })();
+    // a new run may have started while the wallet prompt was open
+    if (get().pending !== p && get().pending?.proof?.rid !== proof.rid) return;
+    const next: PendingRun = r.ok
+      ? { ...p, proof, claimed: { verified: r.verified, txSig: r.txSig } }
+      : { ...p, proof, txSig: r.txSig ?? p.txSig };
+    savePending(next);
+    set({
+      pending: next,
+      claimState: r.ok ? { k: "done" } : { k: "error", msg: r.error },
+    });
   },
   syncHud: () => set({ hud: emptyHud() }),
   offerLevelUp: (choices) => {

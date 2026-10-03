@@ -20,6 +20,8 @@ export const moveState = {
   contactSlow: false,
   /** true only while movement keys are held — camera follow ignores knockback */
   inputActive: false,
+  /** dash pressed (Space/Shift or the touch button) — Planet consumes it */
+  dashReq: false,
 };
 
 // debug handle for automated tests (read-only use)

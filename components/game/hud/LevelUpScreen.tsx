@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { motion } from "framer-motion";
 import { UPGRADES, upgradeView, useGame } from "@/lib/gameStore";
 
@@ -25,60 +26,61 @@ const UPGRADE_ICON: Record<string, string> = {
   meltdown: "♨",
 };
 
-/** Level-up cards overlay. */
+/** Level-up: pick one of three. Number keys 1–3 pick too. */
 export function LevelUpScreen() {
-  const hud = useGame((s) => s.hud);
+  const level = useGame((s) => s.hud.level);
+  const upgrades = useGame((s) => s.hud.upgrades);
   const choices = useGame((s) => s.choices);
   const pick = useGame((s) => s.pick);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const n = Number(e.key);
+      if (n >= 1 && n <= choices.length) pick(choices[n - 1]);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [choices, pick]);
 
   return (
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="pointer-events-auto absolute inset-0 z-50 grid place-items-center overflow-y-auto bg-space/60 backdrop-blur-sm max-md:fixed"
+      transition={{ duration: 0.12 }}
+      className="pointer-events-auto absolute inset-0 z-50 grid place-items-center overflow-y-auto bg-space/60 p-4 backdrop-blur-[2px] max-md:fixed"
     >
-      <div className="max-h-full w-full py-6 text-center [padding-bottom:env(safe-area-inset-bottom)]">
-        <p className="font-display text-[11px] font-semibold uppercase tracking-[0.2em] text-gold">
-          level {hud.level} — choose an upgrade
-        </p>
-        <div className="mt-4 flex flex-wrap items-stretch justify-center gap-3 px-4">
+      <div className="w-full max-w-2xl text-center">
+        <p className="label !text-gold">Level {level}</p>
+        <h2 className="font-display text-3xl font-bold tracking-tight">Choose an upgrade</h2>
+        <div className="mt-5 grid grid-cols-3 gap-3 max-md:grid-cols-1">
           {choices.map((id, i) => {
-            const u = UPGRADES.find((x) => x.id === id)!;
+            const u = UPGRADES.find((x) => x.id === id);
+            if (!u) return null;
             const view = upgradeView(id);
-            const nextLv = (hud.upgrades[id] ?? 0) + 1;
+            const nextLv = (upgrades[id] ?? 0) + 1;
             const isEvo = !!u.requires;
             return (
               <motion.button
                 key={id}
-                initial={{ opacity: 0, y: 20, scale: isEvo ? 0.85 : 1 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                transition={{ delay: i * 0.07, type: "spring", stiffness: 300, damping: 20 }}
+                type="button"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: i * 0.05, duration: 0.15 }}
                 onClick={() => pick(id)}
-                className={
-                  isEvo
-                    ? "w-44 max-md:w-[84%] rounded-xl border border-gold bg-gradient-to-b from-[rgba(40,30,8,0.95)] to-[rgba(9,13,28,0.95)] p-4 text-left shadow-[0_0_20px_rgba(240,199,94,0.3)] transition-all hover:-translate-y-1"
-                    : "w-44 max-md:w-[84%] rounded-xl border border-cyan/30 bg-[rgba(9,13,28,0.92)] p-4 text-left transition-all hover:-translate-y-1 hover:border-gold/70"
-                }
+                className={`panel p-4 text-left transition-colors hover:bg-[rgba(20,28,52,0.95)] ${
+                  isEvo ? "!border-gold/70" : "hover:!border-white/30"
+                }`}
               >
                 <div className="flex items-center justify-between">
-                  <p
-                    className={`font-mono text-[9px] uppercase tracking-[0.14em] ${
-                      isEvo ? "text-gold" : "text-cyan"
-                    }`}
-                  >
-                    {isEvo ? "↯ evolution" : `lv ${nextLv} / ${u.maxLevel}`}
-                  </p>
-                  <span className={`text-xl leading-none ${isEvo ? "text-gold" : "text-cyan"}`}>
+                  <span className={`text-2xl leading-none ${isEvo ? "text-gold" : "text-cyan"}`}>
                     {UPGRADE_ICON[id] ?? "✦"}
                   </span>
+                  <span className="label">{isEvo ? "Evolution" : `Lv ${nextLv}/${u.maxLevel}`}</span>
                 </div>
-                <p
-                  className={`mt-1.5 text-base font-semibold tracking-tight ${isEvo ? "text-gold" : ""}`}
-                >
-                  {view.name}
-                </p>
-                <p className="mt-1 text-xs leading-relaxed text-ink-dim">{view.desc(nextLv)}</p>
+                <p className={`mt-2 text-base font-semibold ${isEvo ? "text-gold" : ""}`}>{view.name}</p>
+                <p className="mt-1 text-sm leading-snug text-ink-dim">{view.desc(nextLv)}</p>
+                <p className="mt-3 text-xs text-ink-dim/60 max-md:hidden">Press {i + 1}</p>
               </motion.button>
             );
           })}

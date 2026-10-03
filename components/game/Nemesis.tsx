@@ -30,7 +30,9 @@ function darkenMaterials(root: THREE.Object3D) {
 }
 
 // soft radial band shared by the boss aura — crimson tint applied in material
+let auraTex: THREE.CanvasTexture | null = null;
 function getAuraTexture() {
+  if (auraTex) return auraTex;
   const c = document.createElement("canvas");
   c.width = 128;
   c.height = 128;
@@ -43,7 +45,8 @@ function getAuraTexture() {
   g.addColorStop(1, "rgba(255,255,255,0)");
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 128, 128);
-  return new THREE.CanvasTexture(c);
+  auraTex = new THREE.CanvasTexture(c);
+  return auraTex;
 }
 
 /** A pulsing crimson aura ring at the feet — soft-edged so it matches the

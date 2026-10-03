@@ -4,8 +4,8 @@ import { rateLimited } from "@/lib/ratelimit";
 import type { DifficultyId } from "@/lib/scoreFormula";
 
 /**
- * Mint a run token at the start of a ranked attempt (SEC-01).
- * The client must present this token when submitting a score.
+ * Mint a run token at the start of every run (SEC-01). The client presents
+ * it when claiming the score; its rid makes each run claimable once.
  */
 export async function POST(req: Request) {
   try {
@@ -26,6 +26,7 @@ export async function POST(req: Request) {
     return NextResponse.json({
       ok: true,
       token: issued.token,
+      rid: issued.claims.rid,
       startedAt: issued.claims.startedAt,
       difficulty: issued.claims.difficulty,
       mutatorId: issued.claims.mutatorId,
