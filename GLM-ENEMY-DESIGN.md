@@ -177,8 +177,8 @@ backed by Geist Mono, used by all four call sites. One system, one tone.
 
 1. ~~**Recolor the Bug** off CAPY-green (wasp-amber)~~ ✅ `e362aec` — amber
    body/legs/mandibles/antennae, red eyes kept.
-2. **Nemesis-as-selected-hero-reskin** — the single biggest boss-roster upgrade;
-   reuses loaded GLBs. *(open — the remaining high-impact bet)*
+2. ~~**Nemesis-as-selected-hero-reskin**~~ ✅ `components/game/Nemesis.tsx` —
+   renders `CharacterBody` for the selected hero with `darkenMaterials`.
 3. ~~**Unify canvas text on Geist Mono**~~ ✅ `e362aec` — `lib/canvasFont.ts`
    backs site banners, damage numbers, mob decals, and the XEN tee.
 4. ~~**Drop the literal "BUG"/"GAS" decals**~~ ✅ `e362aec` — Bug wears a

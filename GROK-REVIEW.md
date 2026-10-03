@@ -31,6 +31,16 @@ Marked SHIPPED/RESOLVED in-place (no full rewrite): SEC-01 `ee6a729`, music bed,
 mobile run ribbon + UX-01 `67a4701`, finale level/power gate `ab9fe90`, per-diff
 PBs `137931d`, normalized rankings `9ac29d2`, NetworkLinks `b269bbc`.
 
+### Revamp sync (2026-10-03, branch `revamp`)
+
+Score path rebuilt end to end. Each run token is single-use (`run_claims`
+table, `supabase/migrations/0002_onchain_claims.sql`). The claim tx sig is
+stored and re-checked on X1 (`lib/onchain.ts`). "Verified" now means the memo
+is confirmed on-chain with the matching score, wallet and run id, not just
+signed. Engine split: `lib/game/sim.ts` steps at a fixed 120 Hz; crowds render
+through instanced batches (`components/game/render/`). The HUD and menus were
+rebuilt; the explore side panel is hidden during runs. Updated in place below.
+
 ### Taken (register closed)
 
 All items above plus: telegraph rings no longer clear without a spawn payoff; unsigned wallet POSTs become guest entries; `sfx.boss` only on successful spawn.
@@ -206,7 +216,9 @@ imported. Treat the embedded 3D game as the product.
 - ~~**[P1] Scores are client-trusted (SEC-01).**~~ **SHIPPED** `ee6a729` —
   server-issued run token at ranked start; POST verifies token + recomputes
   score from claimed stats (`lib/runToken.ts`, `/api/leaderboard/run`). Wallet
-  squatting already closed `35c7988`.
+  squatting already closed `35c7988`. **Hardened (revamp)** — tokens are
+  single-use (`run_claims`) and on-chain claims are verified against X1 by
+  tx sig before an entry is marked verified (`lib/onchain.ts`).
 - ~~**[P3] Rankings ignore difficulty.**~~ **SHIPPED** `9ac29d2` — mixed
   ("all") board ranks by `normalizedScore`; per-diff tabs keep raw score.
 - ~~**[P3] No per-difficulty PBs.**~~ **SHIPPED** `137931d` — member key
@@ -227,8 +239,9 @@ imported. Treat the embedded 3D game as the product.
 
 ### Win condition & data coupling
 
-- **[P2] Win target = live `regions.length` (~55).** **Deferred** — build-time
-  constant per deploy (not live-mutating mid-run). Revisit if roster grows past ~70.
+- ~~**[P2] Win target = live `regions.length` (~55).**~~ **Decoupled** — frozen
+  at `WIN_TARGET = 67` (`lib/finale.ts`). The roster is now 86 (2026-10 sweep);
+  extra sites add variety without moving the win bar.
 - **[P3] Instant win edge case.** If final boss dies after last capture in the same
   frame, `win()` fires from boss death handler. If player captures last site while
   final boss is alive, they must kill it — good. Worth regression test.
@@ -269,8 +282,9 @@ imported. Treat the embedded 3D game as the product.
 - ~~**[P2] Finale triggers at "5 sites remaining," not player power.**~~
   **SHIPPED** `ab9fe90` / `b86d6a6` — soft level gate (`FINALE_MIN_LEVEL`) +
   power-scaled Nemesis HP in `lib/finale.ts` (all-sites-captured bypass).
-- **[P2] Mid-run bosses lack attack patterns.** Regular mobs have spawn telegraphs;
-  bosses/finale spawn instantly. **Deferred** — boss telegraph + windup/charge.
+- ~~**[P2] Mid-run bosses lack attack patterns.**~~ **SHIPPED** — bosses and
+  the finale are telegraphed through a separate `bossPending` pool, and the boss
+  has a windup/charge (`lib/bossTelegraph.ts`, `lib/game/sim.ts`).
 - **[P3] Boss loot unclear.** Boss kills drop gems but no distinct "boss chest" moment.
 
 ### Build diversity
@@ -329,7 +343,7 @@ Still open — design / polish:
 3. **WebGL / reduced-motion fallback**
 4. **Daily seed** / weekly mutator
 5. **`ninja_game/`** archive (owner call)
-6. **Per-character PBs** (per-diff is done)
+6. ~~**Per-character PBs**~~ — shipped (`readPb(character, difficulty)` in `lib/gameStore.ts`)
 
 Not planned: secondary-DPS scaling (rejected — easier game); boss ground-rings (nameplate by design).
 

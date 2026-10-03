@@ -11,6 +11,25 @@
 
 ---
 
+## Revamp status (2026-10-03, branch `revamp`) — read this first
+
+Everything below this section is resolved on the current tree. The revamp
+changed where code lives, so line references further down point at the old
+monolithic `GameLayer.tsx`:
+
+| Area | Now |
+|---|---|
+| Game logic | `lib/game/sim.ts` (fixed 120 Hz step, max 6 substeps/frame), pools in `lib/game/world.ts`, constants in `lib/game/arena.ts` |
+| Rendering | `components/game/GameLayer.tsx` syncs meshes only; mobs, gems, sparks and THEO marks draw through `components/game/render/Batches.tsx` (InstancedMesh, one draw per material) |
+| Score path | Run token minted at run start, single-use claim (`run_claims`), one wallet popup, tx sig verified on X1 before "verified" (`lib/onchain.ts`). **Deploy needs `supabase/migrations/0002_onchain_claims.sql` applied.** |
+| Glitches | Site point lights removed (no shader recompiles on approach); shake only in play and on new hits; constant-damage weapons (halo, katanas, gold wake) use a quiet `burn()` path; capture slow-mo → 0.09 s hitstop; cached textures no longer leak; glossy ocean hotspots removed |
+| Smoke | `node scripts/smoke.mjs` updated for the new menu and asserts instanced batches draw |
+
+Playtest-level balance has not been re-tuned. Fewer effects make hits feel
+lighter, so check damage readability on Hard/Cursed before changing numbers.
+
+---
+
 ## ⚠️ Do this first — new regression introduced by the telegraph feature
 
 > ✅ **RESOLVED (Opus 4.8 loop, `c57e3ec`).** Hatch now keeps the ring alive
@@ -50,6 +69,9 @@ if (p.active && run.t >= p.at) {
 
 ### [P3] Late-game bursts bypass telegraphs (inconsistent feedback)
 
+> ✅ **RESOLVED.** Pending pool is 40 and the burst is capped at 10
+> (`lib/game/sim.ts`), so bursts stay telegraphed.
+
 Spawner burst is `n = 1 + floor(block/3)` → **12 at block 33**, equal to the
 entire `world.pending` pool size (`GameLayer.tsx:244`). Once saturated, the
 fallback `else { spawnEnemy(type) }` (`GameLayer.tsx:1112`) fires **instantly
@@ -61,6 +83,9 @@ count to free telegraph slots.
 ---
 
 ## Other fresh findings (small)
+
+> ✅ **Both RESOLVED.** `bossCardAt` is now stamped with `run.t`, and
+> `pause()` zeroes `moveState.pushVX/VZ`.
 
 - **[P3] Boss-card clock mismatch.** `bossCardAt: Date.now()` (wall-ms) drives
   the 3s hide timeout in `GameHUD.tsx:304`, while everything else runs on
