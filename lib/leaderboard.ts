@@ -7,7 +7,7 @@ import {
 } from "@/lib/profile";
 import { claimMemo, runSignMessage } from "@/lib/leaderboardMessage";
 import { MEMO_PROGRAM, X1_RPC } from "@/lib/x1";
-import { clampBoardScore, type DifficultyId, type RunStats } from "@/lib/scoreFormula";
+import { clampBoardScore, type DifficultyId, type RunStats, type WorldId } from "@/lib/scoreFormula";
 
 export type BoardEntry = {
   rank: number;
@@ -28,12 +28,12 @@ export type RunProof = {
 };
 
 /** Mint a server run token. Called at the start of EVERY run. */
-export async function beginRun(difficulty: DifficultyId): Promise<RunProof | null> {
+export async function beginRun(difficulty: DifficultyId, world: WorldId): Promise<RunProof | null> {
   try {
     const res = await fetch("/api/leaderboard/run", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ difficulty }),
+      body: JSON.stringify({ difficulty, world }),
       cache: "no-store",
     });
     if (!res.ok) return null;
@@ -46,9 +46,13 @@ export async function beginRun(difficulty: DifficultyId): Promise<RunProof | nul
 }
 
 /** `fresh` skips the 15s CDN cache — used right after the player's own claim. */
-export async function fetchBoard(diff?: string, fresh = false): Promise<{ board: BoardEntry[]; persistent: boolean }> {
+export async function fetchBoard(
+  diff: string | undefined,
+  world: WorldId,
+  fresh = false,
+): Promise<{ board: BoardEntry[]; persistent: boolean }> {
   try {
-    const qs = new URLSearchParams();
+    const qs = new URLSearchParams({ world });
     if (diff && diff !== "all") qs.set("diff", diff);
     if (fresh) qs.set("t", String(Date.now()));
     const q = qs.toString();
@@ -91,6 +95,8 @@ const SERVER_ERRORS: Record<string, string> = {
   name_required: "pick a name first",
   invalid_wallet_proof: "wallet signature didn't check out — try again",
   server_error: "leaderboard is down — try again soon",
+  board_migration_pending: "the big-world board isn't open yet — your run stays claimable",
+  captures_too_fast: "the server couldn't verify those captures",
 };
 
 export function mapServerError(code: string): string {

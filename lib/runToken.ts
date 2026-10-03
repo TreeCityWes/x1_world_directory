@@ -3,7 +3,8 @@
  *
  * Every run mints a token at start — wallet or not — so a player can connect
  * at the end and still claim. The token binds difficulty + weekly mutator +
- * start time + a random run id (`rid`) so the POST handler can:
+ * world (big / classic) + start time + a random run id (`rid`) so the POST
+ * handler can:
  *   1. reject scores that never started a run on this server
  *   2. recompute score from claimed stats with the server's mutator
  *   3. compare claimed game-time against wall clock since issue
@@ -18,8 +19,10 @@ import { SECRET_OK, deriveKey } from "@/lib/serverSecret";
 import {
   RUN_SECONDS,
   activeMutator,
+  isWorld,
   mutatorById,
   type DifficultyId,
+  type WorldId,
 } from "@/lib/scoreFormula";
 
 const RUN_KEY = deriveKey("x1world/run-token/v1");
@@ -34,7 +37,12 @@ export type RunClaims = {
   difficulty: DifficultyId;
   mutatorId: string;
   exp: number;
+  /** absent on tokens minted before worlds existed → classic */
+  world?: WorldId;
 };
+
+/** The world a token was minted for (pre-world tokens are classic). */
+export const claimsWorld = (c: RunClaims): WorldId => c.world ?? "classic";
 
 const DIFFS: readonly string[] = ["normal", "hard", "cursed"];
 
@@ -61,12 +69,17 @@ function sign(payload: string): string {
   return bytesToHex(hmac(sha256, RUN_KEY, utf8ToBytes(payload))).slice(0, 32);
 }
 
-export function issueRunToken(difficulty: DifficultyId, now = Date.now()): {
+export function issueRunToken(
+  difficulty: DifficultyId,
+  now = Date.now(),
+  world: WorldId = "classic",
+): {
   token: string;
   claims: RunClaims;
 } | null {
   if (!SECRET_OK) return null;
   if (!DIFFS.includes(difficulty)) return null;
+  if (!isWorld(world)) return null;
   const mutator = activeMutator(new Date(now));
   const ttlSec = RUN_SECONDS * mutator.timeMult + PAUSE_BUFFER_SEC;
   const claims: RunClaims = {
@@ -76,6 +89,7 @@ export function issueRunToken(difficulty: DifficultyId, now = Date.now()): {
     difficulty,
     mutatorId: mutator.id,
     exp: now + ttlSec * 1000,
+    world,
   };
   const body = b64url(utf8ToBytes(JSON.stringify(claims)));
   return { token: `${body}.${sign(body)}`, claims };
@@ -99,6 +113,7 @@ export function verifyRunToken(
   if (claims.v !== 2 || !/^[0-9a-f]{16}$/.test(String(claims.rid))) return { error: "invalid_token" };
   if (!DIFFS.includes(claims.difficulty)) return { error: "invalid_token" };
   if (!mutatorById(claims.mutatorId)) return { error: "invalid_mutator" };
+  if (claims.world !== undefined && !isWorld(claims.world)) return { error: "invalid_token" };
   if (!Number.isFinite(claims.startedAt) || !Number.isFinite(claims.exp)) return { error: "invalid_token" };
   if (now > claims.exp) return { error: "token_expired" };
   if (claims.startedAt > now + 5_000) return { error: "token_future" };

@@ -5,7 +5,7 @@ import { sfx } from "@/lib/sound";
 import { preloadCharacterModel } from "@/lib/preloadCharacter";
 import { CHARACTERS, type CharacterId } from "@/lib/characters";
 import { beginRun, claimRun, type RunProof } from "@/lib/leaderboard";
-import { BIG, SITE_GOAL } from "@/lib/game/scale";
+import { BIG, SITE_GOAL, WORLD } from "@/lib/game/scale";
 import { useProfile } from "@/lib/profile";
 import { moveState } from "@/lib/gameState";
 import {
@@ -296,6 +296,7 @@ export function scoreOf() {
     difficulty: run.difficulty,
     mutatorScoreMult: run.scoreMult,
     timeMult: run.timeMult,
+    world: WORLD,
   });
 }
 
@@ -310,6 +311,7 @@ export function runScore(win = false): number {
     difficulty: run.difficulty,
     mutatorScoreMult: run.scoreMult,
     timeMult: run.timeMult,
+    world: WORLD,
   });
 }
 
@@ -502,10 +504,13 @@ const emptyHud = (): Hud => ({
   diff: run.difficulty,
 });
 
-const BEST_KEY = "x1world_best_score";
+// big and classic runs score on different scales — keep their bests apart
+// (classic keeps the original keys so existing bests carry over)
+const WORLD_SUFFIX = BIG ? "_big" : "";
+const BEST_KEY = `x1world_best_score${WORLD_SUFFIX}`;
 const TUTORIAL_KEY = "x1world_tutorial_v1";
 
-const pbKey = (char: CharacterId, diff: DifficultyId) => `x1world_pb_${char}_${diff}`;
+const pbKey = (char: CharacterId, diff: DifficultyId) => `x1world_pb_${char}_${diff}${WORLD_SUFFIX}`;
 function readPb(char: CharacterId, diff: DifficultyId) {
   if (typeof window === "undefined") return 0;
   return Number(localStorage.getItem(pbKey(char, diff)) ?? 0);
@@ -557,8 +562,7 @@ export const useGame = create<GameStore>((set, get) => ({
     // every run gets a server token up front, so the player can connect a
     // wallet at the end and still claim (a token minted at claim time would
     // fail the server's wall-clock check)
-    // (the big-world prototype is unranked: no token, nothing to claim)
-    proofPromise = BIG ? Promise.resolve(null) : beginRun(difficulty).then((proof) => (proof && proof.difficulty === difficulty ? proof : null));
+    proofPromise = beginRun(difficulty, WORLD).then((proof) => (proof && proof.difficulty === difficulty ? proof : null));
     const best =
       typeof window !== "undefined" ? Number(localStorage.getItem(BEST_KEY) ?? 0) : 0;
     const completed = readTutorialCompleted();
@@ -606,21 +610,21 @@ export const useGame = create<GameStore>((set, get) => ({
     const diff = run.difficulty;
     const prevPb = typeof window !== "undefined" ? readPb(run.character, diff) : 0;
     let best = 0;
-    if (typeof window !== "undefined" && !BIG) {
+    if (typeof window !== "undefined") {
       best = Math.max(score, Number(localStorage.getItem(BEST_KEY) ?? 0));
       localStorage.setItem(BEST_KEY, String(best));
       writePb(run.character, diff, score);
     }
     if (kind === "dead") sfx.death();
     else sfx.win(); // the bell is the EXPECTED end — a flourish, not a sting
-    const pending: PendingRun | null = BIG ? null : { score, diff, stats, proof: null };
+    const pending: PendingRun = { score, diff, stats, proof: null };
     savePending(pending);
     set({
       mode: kind,
       finalScore: score,
       best,
       pb: readPb(run.character, diff),
-      newPb: !BIG && score > prevPb,
+      newPb: score > prevPb,
       deathCause: kind === "dead" ? run.killedBy : "",
       pending,
       claimState: { k: "idle" },

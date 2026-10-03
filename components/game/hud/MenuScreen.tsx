@@ -7,6 +7,7 @@ import { sfx, startMusic } from "@/lib/sound";
 import { CharacterSelect } from "@/components/game/hud/CharacterSelect";
 import { ClaimPanel } from "@/components/game/hud/ClaimPanel";
 import Leaderboard from "@/components/ui/Leaderboard";
+import { BIG } from "@/lib/game/scale";
 
 const DIFF_IDS = Object.keys(DIFFICULTIES) as DifficultyId[];
 
@@ -94,6 +95,15 @@ export function MenuScreen() {
               <span className="text-ink-dim">— {mutator.desc}</span>
             </p>
           )}
+
+          {/* the world is fixed at page load (lib/game/scale.ts), so switching is a
+              plain navigation; each world keeps its own rules and leaderboard */}
+          <p className="mt-3 text-xs text-ink-dim">
+            {BIG ? "Big world" : "Classic world"} · own leaderboard ·{" "}
+            <a href={BIG ? "/?world=classic" : "/"} className="underline underline-offset-2 hover:text-ink">
+              {BIG ? "play the original small planet" : "play the big world"}
+            </a>
+          </p>
 
           <div className="sticky bottom-0 -mx-1 mt-5 bg-gradient-to-t from-[rgba(8,12,26,0.95)] from-60% px-1 pb-1 pt-2">
             <button type="button" onClick={play} className="btn btn-primary w-full !min-h-[52px] !text-lg">

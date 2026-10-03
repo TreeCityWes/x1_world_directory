@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { issueRunToken } from "@/lib/runToken";
 import { rateLimited } from "@/lib/ratelimit";
-import type { DifficultyId } from "@/lib/scoreFormula";
+import { isWorld, type DifficultyId } from "@/lib/scoreFormula";
 
 /**
  * Mint a run token at the start of every run (SEC-01). The client presents
@@ -12,11 +12,13 @@ export async function POST(req: Request) {
     if (rateLimited(req, "run", 20)) {
       return NextResponse.json({ ok: false, error: "rate" }, { status: 429 });
     }
-    const body = (await req.json().catch(() => ({}))) as { difficulty?: string };
+    const body = (await req.json().catch(() => ({}))) as { difficulty?: string; world?: string };
     const difficulty = (["normal", "hard", "cursed"].includes(String(body.difficulty))
       ? String(body.difficulty)
       : "normal") as DifficultyId;
-    const issued = issueRunToken(difficulty);
+    // (clients that predate worlds send none — they played classic)
+    const world = isWorld(body.world) ? body.world : "classic";
+    const issued = issueRunToken(difficulty, Date.now(), world);
     if (!issued) {
       // Misconfigured production (no HMAC secret) — ranked submits will also
       // fail closed. Return 200 so clients don't log a console network error
@@ -31,6 +33,7 @@ export async function POST(req: Request) {
       difficulty: issued.claims.difficulty,
       mutatorId: issued.claims.mutatorId,
       exp: issued.claims.exp,
+      world,
     });
   } catch {
     return NextResponse.json({ ok: false }, { status: 500 });

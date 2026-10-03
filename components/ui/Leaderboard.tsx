@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { fetchBoard, removeMe, type BoardEntry } from "@/lib/leaderboard";
+import { WORLD } from "@/lib/game/scale";
 import { shortAddr, useProfile } from "@/lib/profile";
 import { explorerTx } from "@/lib/x1";
 import { normalizedScore, type DifficultyId } from "@/lib/scoreFormula";
@@ -37,7 +38,9 @@ export default function Leaderboard({
 
   useEffect(() => {
     let stale = false;
-    void fetchBoard(tab, refreshKey > 0).then(({ board: rows }) => {
+    // (WORLD is read in the effect, never during render: it comes from the URL
+    // and the server render has no URL to read)
+    void fetchBoard(tab, WORLD, refreshKey > 0).then(({ board: rows }) => {
       if (stale) return;
       setBoard(tab === "all" ? rankNormalized(rows) : rows);
     });

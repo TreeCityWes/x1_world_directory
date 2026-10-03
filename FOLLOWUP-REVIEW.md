@@ -21,7 +21,8 @@ monolithic `GameLayer.tsx`:
 |---|---|
 | Game logic | `lib/game/sim.ts` (fixed 120 Hz step, max 6 substeps/frame), pools in `lib/game/world.ts`, constants in `lib/game/arena.ts` |
 | Rendering | `components/game/GameLayer.tsx` syncs meshes only; mobs, gems, sparks and THEO marks draw through `components/game/render/Batches.tsx` (InstancedMesh, one draw per material) |
-| Score path | Run token minted at run start, single-use claim (`run_claims`), one wallet popup, tx sig verified on X1 before "verified" (`lib/onchain.ts`). **Deploy needs `supabase/migrations/0002_onchain_claims.sql` applied.** |
+| Score path | Run token minted at run start, single-use claim (`run_claims`), one wallet popup, tx sig verified on X1 before "verified" (`lib/onchain.ts`). **Deploy needs `supabase/migrations/0002_onchain_claims.sql` and `0003_world.sql` applied.** |
+| Worlds | Big world is the default and ranked on its own board; classic at `?world=classic`. The token binds the world; the server checks zone captures against game time (`captures_too_fast`) and needs 12 for a big win (`WORLD_RULES`, `lib/scoreFormula.ts`). |
 | Glitches | Site point lights removed (no shader recompiles on approach); shake only in play and on new hits; constant-damage weapons (halo, katanas, gold wake) use a quiet `burn()` path; capture slow-mo → 0.09 s hitstop; cached textures no longer leak; glossy ocean hotspots removed |
 | Smoke | `node scripts/smoke.mjs` updated for the new menu and asserts instanced batches draw |
 

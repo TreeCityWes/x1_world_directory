@@ -3,15 +3,24 @@ import { ed25519 } from "@noble/curves/ed25519.js";
 import { base58, base64 } from "@scure/base";
 import { nonceValid } from "@/lib/nonce";
 import { rateLimited } from "@/lib/ratelimit";
-import { verifyRunToken } from "@/lib/runToken";
+import { claimsWorld, verifyRunToken } from "@/lib/runToken";
 import { verifyClaimTx } from "@/lib/onchain";
 import { cleanName, runSignMessage } from "@/lib/leaderboardMessage";
-import { consumeRun, persistent, releaseRun, removeWallet, saveBest, topBoard } from "@/lib/boardStore";
+import {
+  BoardSchemaError,
+  consumeRun,
+  persistent,
+  releaseRun,
+  removeWallet,
+  saveBest,
+  topBoard,
+} from "@/lib/boardStore";
 import { regions } from "@/lib/regions";
 import { isBase58Address } from "@/lib/x1";
 import {
   clampBoardScore,
   computeRunScore,
+  isWorld,
   mutatorById,
   statsPlausible,
   type DifficultyId,
@@ -19,7 +28,8 @@ import {
 } from "@/lib/scoreFormula";
 
 /**
- * Global leaderboard. One row per wallet × difficulty (personal best).
+ * Global leaderboards — one per world (big is the default game, classic the
+ * original small planet). One row per wallet × difficulty × world (personal best).
  *
  * A claim is one of:
  *   - kind "tx":  an X1 memo transaction the server re-fetches and checks
@@ -38,7 +48,9 @@ export async function GET(request: Request) {
   try {
     const d = new URL(request.url).searchParams.get("diff");
     const diff = d && DIFFS.includes(d) ? (d as DifficultyId) : null;
-    const rows = await topBoard(diff);
+    const w = new URL(request.url).searchParams.get("world");
+    const world = isWorld(w) ? w : "big";
+    const rows = await topBoard(diff, world);
     const board = rows.map((r, i) => ({
       rank: i + 1,
       name: r.name,
@@ -49,7 +61,7 @@ export async function GET(request: Request) {
       txSig: r.txSig,
     }));
     return NextResponse.json(
-      { ok: true, board, persistent: persistent() },
+      { ok: true, board, world, persistent: persistent() },
       { headers: { "Cache-Control": "public, s-maxage=15, stale-while-revalidate=60" } },
     );
   } catch {
@@ -87,6 +99,8 @@ export async function POST(req: Request) {
     if (claims.difficulty !== diff) return fail("difficulty_mismatch");
     const mutator = mutatorById(claims.mutatorId);
     if (!mutator) return fail("invalid_mutator");
+    // the token, not the body, says which world was played: rules and board follow it
+    const world = claimsWorld(claims);
 
     const stats: RunStats = {
       t: Number(body.stats?.t) || 0,
@@ -99,11 +113,12 @@ export async function POST(req: Request) {
     const bad = statsPlausible(stats, {
       timeMult: mutator.timeMult,
       wallElapsedSec: (Date.now() - claims.startedAt) / 1000,
+      world,
     });
     if (bad) return fail(bad);
 
     const expected = clampBoardScore(
-      computeRunScore({ ...stats, difficulty: diff, mutatorScoreMult: mutator.scoreMult, timeMult: mutator.timeMult }),
+      computeRunScore({ ...stats, difficulty: diff, mutatorScoreMult: mutator.scoreMult, timeMult: mutator.timeMult, world }),
     );
     const score = clampBoardScore(claimedScore);
     if (score !== expected) return fail("score_mismatch");
@@ -126,9 +141,11 @@ export async function POST(req: Request) {
 
     if (!(await consumeRun(claims.rid, wallet))) return fail("run_already_claimed", 409);
     try {
-      await saveBest({ name, wallet, score, diff, txSig });
+      await saveBest({ name, wallet, score, diff, txSig, world });
     } catch (e) {
       await releaseRun(claims.rid);
+      // big boards need 0003_world.sql; the run stays claimable once it lands
+      if (e instanceof BoardSchemaError) return fail("board_migration_pending", 503);
       throw e;
     }
     return NextResponse.json({ ok: true, verified: !!txSig });

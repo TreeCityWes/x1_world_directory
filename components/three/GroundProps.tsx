@@ -9,7 +9,7 @@ import { useGame } from "@/lib/gameStore";
 import { siteDir } from "@/lib/game/sitePos";
 
 /**
- * Big-world ground cover (`?world=big` prototype): rocks, glowing crystal
+ * Big-world ground cover (the default world): rocks, glowing crystal
  * clusters and a few basalt monoliths scattered over the planet. On the classic
  * planet the whole globe was the scenery; on a planet you can't see the far
  * side of, the ground needs things that slide past to sell speed and distance.

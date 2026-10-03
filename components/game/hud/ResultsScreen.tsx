@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { BIG, SITE_GOAL } from "@/lib/game/scale";
+import { SITE_GOAL } from "@/lib/game/scale";
 import { useGame } from "@/lib/gameStore";
 import { ClaimPanel } from "@/components/game/hud/ClaimPanel";
 import Leaderboard from "@/components/ui/Leaderboard";
@@ -80,11 +80,7 @@ export function ResultsScreen() {
           </dl>
 
           <div className="mt-5">
-            {BIG ? (
-              <p className="text-sm text-ink-dim">Prototype world — this run is unranked.</p>
-            ) : (
-              <ClaimPanel />
-            )}
+            <ClaimPanel />
           </div>
 
           <div className="mt-5 flex gap-2">

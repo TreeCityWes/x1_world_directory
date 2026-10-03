@@ -41,6 +41,11 @@ signed. Engine split: `lib/game/sim.ts` steps at a fixed 120 Hz; crowds render
 through instanced batches (`components/game/render/`). The HUD and menus were
 rebuilt; the explore side panel is hidden during runs. Updated in place below.
 
+Big world made the default (2026-10-03) and ranked again on a separate board
+(`supabase/migrations/0003_world.sql`). The run token binds the world, and the
+server's plausibility check now covers zone captures: at most one per 5 s of
+game time, and 12 for a win. Classic rules and scores are unchanged.
+
 ### Taken (register closed)
 
 All items above plus: telegraph rings no longer clear without a spawn payoff; unsigned wallet POSTs become guest entries; `sfx.boss` only on successful spawn.

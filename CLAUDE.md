@@ -31,13 +31,22 @@ from the X1 Foundation / Jack Levin). We own the `x1.world` domain.
 `ninja_game/` is an EARLIER standalone 2D prototype — not imported or built by
 the Next.js app. Treat the embedded 3D game as the product.
 
-**Prototype — `?world=big`:** the same run on a radius-20 planet (vs 2.4) with a
+**Big world — the default (classic lives on at `?world=classic`):** the same run on a radius-20 planet (vs 2.4) with a
 3/4 chase camera, fog, matte ground and instanced rocks/crystals/monoliths
 (`components/three/GroundProps.tsx`). All sim angles go through `arc()` in
 `lib/game/scale.ts` so ranges and speeds keep their classic surface distance.
 Big runs need 12 sites, drop each offered site 3–6.5 wu from the player
-(`lib/game/sitePos.ts`), move 20% faster, and are UNRANKED (no run
-token, no claim, no PB). Combat (big only): Space/Shift or the mobile DASH
+(`lib/game/sitePos.ts`), and move 20% faster. Big runs are RANKED on their own
+board: the run token binds `world` (`lib/runToken.ts`), rows carry a `world`
+column (`supabase/migrations/0003_world.sql`, member key `w:wallet:diff:big`),
+and the server applies `WORLD_RULES` in `lib/scoreFormula.ts` — a win needs 12
+captures, the win bonus scales to 12, and `captured * 5 > t + 2` is refused as
+`captures_too_fast` (each zone takes 5 s of sim time to hold). Until 0003 is
+applied, big claims return `board_migration_pending` (the run stays claimable)
+and classic keeps working on legacy rows. Local bests/PBs use a `_big` key
+suffix. `BIG`/`WORLD` are client-only (false/classic on the server) — read
+them in effects in anything that can SSR. The menu links between worlds.
+Combat (big only): Space/Shift or the mobile DASH
 button dashes with i-frames; sites are gold zones you hold for 5 s while
 waves spawn (`stepZones` in `sim.ts`); gremlins become spitters (dodgeable
 globs) and rugs become chargers (red lane telegraph, then a straight charge).
@@ -52,7 +61,7 @@ hero (`Character.tsx`); mobs draw ×`MOB_VIS_SCALE`, glowing pickups/globs skip
 fog. Juice: dash trail, capture burst + camera punch, charger-ram knockback +
 directional camera kick (`kick()` in `sim.ts`). The dash spends a fixed arc
 budget per burst, so slow frames cannot make it overshoot.
-Classic mode is untouched. Pending the user's side-by-side verdict.
+Classic gameplay is untouched. The user picked big as the default (2026-10-03).
 
 **Stack:** Next.js (App Router, TS, Tailwind v4) · three · @react-three/fiber ·
 @react-three/drei · zustand · framer-motion. (gsap/lenis were planned but never

@@ -1,4 +1,4 @@
-import { normalizedScore, type DifficultyId } from "@/lib/scoreFormula";
+import { normalizedScore, type DifficultyId, type WorldId } from "@/lib/scoreFormula";
 
 /**
  * Leaderboard persistence, server-only. Supabase via PostgREST (service-role
@@ -7,6 +7,9 @@ import { normalizedScore, type DifficultyId } from "@/lib/scoreFormula";
  * Schema: supabase/migrations/0002_onchain_claims.sql adds `tx_sig` and the
  * `run_claims` table. Until it is applied the code degrades: no ✓ marks, and
  * single-use run ids are enforced per server instance only.
+ * 0003_world.sql adds `world` (big / classic boards). Until it is applied the
+ * classic board keeps working on legacy rows and big claims are refused
+ * (`BoardSchemaError`) rather than written onto the classic board.
  */
 
 const SB_URL =
@@ -22,7 +25,11 @@ export type BoardRow = {
   score: number;
   diff: DifficultyId;
   txSig: string | null;
+  world: WorldId;
 };
+
+/** A big-world row can't be stored until 0003_world.sql adds the column. */
+export class BoardSchemaError extends Error {}
 
 type MemRow = BoardRow & { member: string };
 type Mem = { rows: Map<string, MemRow>; claims: Set<string>; warned: boolean };
@@ -49,31 +56,38 @@ async function missingSchema(res: Response): Promise<boolean> {
   const hit = /PGRST20[45]|42P01|42703|does not exist|Could not find/.test(body);
   if (hit && !mem.warned) {
     mem.warned = true;
-    console.warn("[leaderboard] apply supabase/migrations/0002_onchain_claims.sql — running degraded");
+    console.warn("[leaderboard] apply supabase/migrations/0002_onchain_claims.sql and 0003_world.sql — running degraded");
   }
   return hit;
 }
 
-export const memberKey = (wallet: string, diff: DifficultyId) => `w:${wallet}:${diff}`;
+// classic keeps the original key, so existing personal bests carry over
+export const memberKey = (wallet: string, diff: DifficultyId, world: WorldId = "classic") =>
+  world === "classic" ? `w:${wallet}:${diff}` : `w:${wallet}:${diff}:${world}`;
 
-/** Top 25. "all" keeps one row per wallet (best normalized score). */
-export async function topBoard(diff: DifficultyId | null): Promise<BoardRow[]> {
+/** Top 25 of one world. "all" keeps one row per wallet (best normalized score). */
+export async function topBoard(diff: DifficultyId | null, world: WorldId = "classic"): Promise<BoardRow[]> {
   let rows: BoardRow[];
   const limit = diff ? 25 : 90;
   if (persistent()) {
-    const filter = diff ? `&diff=eq.${diff}` : "";
-    let res = await sb(`leaderboard?select=name,wallet,score,diff,tx_sig&order=score.desc&limit=${limit}${filter}`);
+    const byDiff = diff ? `&diff=eq.${diff}` : "";
+    let res = await sb(`leaderboard?select=name,wallet,score,diff,tx_sig&order=score.desc&limit=${limit}${byDiff}&world=eq.${world}`);
     if (await missingSchema(res)) {
-      res = await sb(`leaderboard?select=name,wallet,score,diff&order=score.desc&limit=${limit}${filter}`);
+      // pre-0003 every stored row is a classic row; no big rows can exist
+      if (world !== "classic") return [];
+      res = await sb(`leaderboard?select=name,wallet,score,diff,tx_sig&order=score.desc&limit=${limit}${byDiff}`);
+      if (await missingSchema(res)) {
+        res = await sb(`leaderboard?select=name,wallet,score,diff&order=score.desc&limit=${limit}${byDiff}`);
+      }
     }
     if (!res.ok) throw new Error(`sb ${res.status}`);
     const raw = (await res.json()) as { name: string; wallet: string; score: number; diff: DifficultyId; tx_sig?: string | null }[];
-    rows = raw.map((r) => ({ name: r.name, wallet: r.wallet, score: r.score, diff: r.diff, txSig: r.tx_sig ?? null }));
+    rows = raw.map((r) => ({ name: r.name, wallet: r.wallet, score: r.score, diff: r.diff, txSig: r.tx_sig ?? null, world }));
   } else {
     rows = [...mem.rows.values()]
-      .filter((r) => (diff ? r.diff === diff : true))
+      .filter((r) => r.world === world && (diff ? r.diff === diff : true))
       .sort((a, b) => b.score - a.score)
-      .map((r) => ({ name: r.name, wallet: r.wallet, score: r.score, diff: r.diff, txSig: r.txSig }));
+      .map((r) => ({ name: r.name, wallet: r.wallet, score: r.score, diff: r.diff, txSig: r.txSig, world: r.world }));
   }
   if (diff) return rows.slice(0, 25);
   const best = new Map<string, BoardRow>();
@@ -112,9 +126,9 @@ export async function releaseRun(rid: string): Promise<void> {
   if (persistent()) await sb(`run_claims?rid=eq.${rid}`, { method: "DELETE" }).catch(() => undefined);
 }
 
-/** Keep the best score per wallet × difficulty; rename all of the wallet's rows. */
+/** Keep the best score per wallet × difficulty × world; rename all of the wallet's rows. */
 export async function saveBest(row: BoardRow): Promise<void> {
-  const member = memberKey(row.wallet, row.diff);
+  const member = memberKey(row.wallet, row.diff, row.world);
   if (!persistent()) {
     const prev = mem.rows.get(member);
     if (!prev || prev.score < row.score || (prev.score === row.score && !prev.txSig && row.txSig)) {
@@ -129,6 +143,7 @@ export async function saveBest(row: BoardRow): Promise<void> {
     wallet: row.wallet,
     score: row.score,
     diff: row.diff,
+    world: row.world,
     verified: !!row.txSig,
     tx_sig: row.txSig,
     updated_at: new Date().toISOString(),
@@ -158,9 +173,16 @@ export async function saveBest(row: BoardRow): Promise<void> {
     return true;
   };
   if (!(await write(full))) {
-    const legacy: Record<string, unknown> = { ...full, verified: false };
-    delete legacy.tx_sig;
-    await write(legacy);
+    // a big row written without its world column would land on the classic
+    // board — refuse it until 0003 is applied
+    if (row.world !== "classic") throw new BoardSchemaError("world column missing");
+    const noWorld: Record<string, unknown> = { ...full };
+    delete noWorld.world;
+    if (!(await write(noWorld))) {
+      const legacy: Record<string, unknown> = { ...noWorld, verified: false };
+      delete legacy.tx_sig;
+      await write(legacy);
+    }
   }
   const renamed = await sb(`leaderboard?wallet=eq.${encodeURIComponent(row.wallet)}&name=neq.${encodeURIComponent(row.name)}`, {
     method: "PATCH",

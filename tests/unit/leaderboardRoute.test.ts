@@ -43,8 +43,8 @@ function jsonRequest(method: "POST" | "DELETE", body: unknown, path = "http://lo
 
 type Proof = { token: string; rid: string; startedAt: number; mutatorId: string };
 
-async function mint(difficulty: "normal" | "hard" | "cursed"): Promise<Proof> {
-  const res = await runRoute.POST(jsonRequest("POST", { difficulty }, "http://localhost/api/leaderboard/run"));
+async function mint(difficulty: "normal" | "hard" | "cursed", world?: "big" | "classic"): Promise<Proof> {
+  const res = await runRoute.POST(jsonRequest("POST", { difficulty, world }, "http://localhost/api/leaderboard/run"));
   expect(res.status).toBe(200);
   const proof = (await res.json()) as Proof;
   expect(proof.rid).toMatch(/^[0-9a-f]{16}$/);
@@ -58,10 +58,15 @@ function wallet(seed: number) {
 
 const STATS = { t: 2, kills: 5, damage: 400, captured: 1, win: false };
 
-function expectedScore(proof: Proof, diff: "normal" | "hard" | "cursed", stats = STATS) {
+function expectedScore(
+  proof: Proof,
+  diff: "normal" | "hard" | "cursed",
+  stats = STATS,
+  world: "big" | "classic" = "classic",
+) {
   const m = score.mutatorById(proof.mutatorId)!;
   return score.clampBoardScore(
-    score.computeRunScore({ ...stats, difficulty: diff, mutatorScoreMult: m.scoreMult, timeMult: m.timeMult }),
+    score.computeRunScore({ ...stats, difficulty: diff, mutatorScoreMult: m.scoreMult, timeMult: m.timeMult, world }),
   );
 }
 
@@ -69,10 +74,10 @@ function sigClaim(
   w: ReturnType<typeof wallet>,
   proof: Proof,
   diff: "normal" | "hard" | "cursed",
-  opts: { score?: number; stats?: typeof STATS; name?: string } = {},
+  opts: { score?: number; stats?: typeof STATS; name?: string; world?: "big" | "classic" } = {},
 ) {
   const stats = opts.stats ?? STATS;
-  const s = opts.score ?? expectedScore(proof, diff, stats);
+  const s = opts.score ?? expectedScore(proof, diff, stats, opts.world);
   const message = new TextEncoder().encode(msg.runSignMessage({ score: s, diff, stats, rid: proof.rid }));
   return {
     kind: "sig",
@@ -141,7 +146,7 @@ describe("leaderboard route", () => {
     expect(forged.status).toBe(400);
     await expect(forged.json()).resolves.toMatchObject({ error: "score_mismatch" });
 
-    const board = (await (await route.GET(new Request("http://localhost/api/leaderboard"))).json()) as {
+    const board = (await (await route.GET(new Request("http://localhost/api/leaderboard?world=classic"))).json()) as {
       board: { wallet: string; score: number; verified: boolean }[];
     };
     expect(board.board).toContainEqual(
@@ -193,7 +198,7 @@ describe("leaderboard route", () => {
     await expect(res.json()).resolves.toMatchObject({ ok: true, verified: true });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
-    const board = (await (await route.GET(new Request("http://localhost/api/leaderboard?diff=normal"))).json()) as {
+    const board = (await (await route.GET(new Request("http://localhost/api/leaderboard?diff=normal&world=classic"))).json()) as {
       board: { wallet: string; verified: boolean; txSig: string | null }[];
     };
     expect(board.board).toContainEqual(expect.objectContaining({ wallet: w.address, verified: true, txSig: FAKE_SIG }));
@@ -245,7 +250,7 @@ describe("leaderboard route", () => {
       (await route.POST(jsonRequest("POST", sigClaim(w, cursed, "cursed", { name: "multi", stats: cursedStats })))).status,
     ).toBe(200);
 
-    const all = (await (await route.GET(new Request("http://localhost/api/leaderboard"))).json()) as {
+    const all = (await (await route.GET(new Request("http://localhost/api/leaderboard?world=classic"))).json()) as {
       board: { wallet: string; diff: string }[];
     };
     // the mixed board keeps one row per wallet: its best normalized score
@@ -253,11 +258,72 @@ describe("leaderboard route", () => {
       expect.objectContaining({ wallet: w.address, diff: "cursed" }),
     ]);
 
-    const hardOnly = (await (await route.GET(new Request("http://localhost/api/leaderboard?diff=hard"))).json()) as {
+    const hardOnly = (await (await route.GET(new Request("http://localhost/api/leaderboard?diff=hard&world=classic"))).json()) as {
       board: { wallet: string; diff: string }[];
     };
     expect(hardOnly.board.filter((e) => e.wallet === w.address)).toEqual([
       expect.objectContaining({ wallet: w.address, diff: "hard" }),
     ]);
+  });
+
+  describe("big world", () => {
+    const board = async (q: string) =>
+      (
+        (await (await route.GET(new Request(`http://localhost/api/leaderboard?${q}`))).json()) as {
+          board: { wallet: string; score: number }[];
+        }
+      ).board;
+    // pretend the claim arrives `sec` seconds into the run (wall-clock check)
+    const at = (proof: Proof, sec: number) => vi.spyOn(Date, "now").mockReturnValue(proof.startedAt + sec * 1000);
+    afterEach(() => vi.restoreAllMocks());
+
+    it("ranks a big run on the big board only, and the board defaults to big", async () => {
+      const w = wallet(31);
+      const proof = await mint("normal", "big");
+      at(proof, 12);
+      // one zone held (5 s) inside 9 s of game time
+      const stats = { t: 9, kills: 12, damage: 900, captured: 1, win: false };
+      const res = await route.POST(jsonRequest("POST", sigClaim(w, proof, "normal", { name: "giant", stats, world: "big" })));
+      expect(res.status).toBe(200);
+      expect((await board("world=big")).some((e) => e.wallet === w.address)).toBe(true);
+      expect((await board("")).some((e) => e.wallet === w.address)).toBe(true);
+      expect((await board("world=classic")).some((e) => e.wallet === w.address)).toBe(false);
+    });
+
+    it("rejects more zone captures than the clock allows", async () => {
+      const w = wallet(32);
+      const proof = await mint("normal", "big");
+      at(proof, 20);
+      // 5 zones need 25 s of holding; 15 s of game time can't contain them
+      const stats = { t: 15, kills: 30, damage: 3000, captured: 5, win: false };
+      const res = await route.POST(jsonRequest("POST", sigClaim(w, proof, "normal", { stats, world: "big" })));
+      expect(res.status).toBe(400);
+      await expect(res.json()).resolves.toMatchObject({ error: "captures_too_fast" });
+    });
+
+    it("accepts a 12-zone win scored with the big win bonus; classic rules refuse it", async () => {
+      const w = wallet(33);
+      const stats = { t: 200, kills: 400, damage: 90_000, captured: 12, win: true };
+      // the classic formula (bonus scaled to 65 sites) doesn't match a big claim
+      const big = await mint("hard", "big");
+      at(big, 210);
+      const wrong = expectedScore(big, "hard", stats, "classic");
+      const mism = await route.POST(jsonRequest("POST", sigClaim(w, big, "hard", { stats, world: "big", score: wrong })));
+      await expect(mism.json()).resolves.toMatchObject({ error: "score_mismatch" });
+      vi.restoreAllMocks();
+
+      const big2 = await mint("hard", "big");
+      at(big2, 210);
+      const ok = await route.POST(jsonRequest("POST", sigClaim(w, big2, "hard", { stats, world: "big", name: "zones" })));
+      expect(ok.status).toBe(200);
+      expect(score.winBonus(12, score.BIG_WIN_TARGET)).toBe(1000);
+      vi.restoreAllMocks();
+
+      // classic still wants a serious clear before a win counts
+      const classic = await mint("hard", "classic");
+      at(classic, 210);
+      const res = await route.POST(jsonRequest("POST", sigClaim(w, classic, "hard", { stats })));
+      await expect(res.json()).resolves.toMatchObject({ error: "win_without_captures" });
+    });
   });
 });
