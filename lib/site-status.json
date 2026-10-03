@@ -688,5 +688,195 @@
     "twitter": "https://x.com/TreeRootDev",
     "telegram": "https://t.me/TreeCityTrading",
     "checkedAt": "2026-08-25T11:52:18.928Z"
+  },
+  "ripperswap-ripperswap-xyz": {
+    "ok": true,
+    "note": "HTTP 200 +gate +gate +strip",
+    "domain": "ripperswap.xyz",
+    "project": "RipperSwap",
+    "description": "Ripper Swap - DEX on X1 Blockchain. Swap all tokens on X1 with ultra-fast, near-zero cost trades.",
+    "twitter": "",
+    "telegram": "",
+    "checkedAt": "2026-10-03T05:10:26.759Z"
+  },
+  "fortiswap-app-fortiblox-com": {
+    "ok": true,
+    "note": "HTTP 200 +gate +strip",
+    "domain": "app.fortiblox.com",
+    "project": "FortiSwap",
+    "description": "FortiSwap — buy, sell, and swap any token with best-route aggregation across chains. Powered by FortiBlox.",
+    "twitter": "",
+    "telegram": "",
+    "checkedAt": "2026-10-03T05:10:47.304Z"
+  },
+  "wall-street-farm-wallstreet-farm": {
+    "ok": true,
+    "note": "HTTP 200",
+    "domain": "wallstreet.farm",
+    "project": "Wall Street Farm",
+    "description": "Provide XNT/USDC.x liquidity on X1. Pool fees buy tokenized stocks like TSLA.X and GOOGL.X, paid out to LPs and traders every day.",
+    "twitter": "",
+    "telegram": "",
+    "checkedAt": "2026-10-03T05:10:56.491Z"
+  },
+  "dracula-vault-draculavault-xyz": {
+    "ok": true,
+    "note": "HTTP 200",
+    "domain": "draculavault.xyz",
+    "project": "Dracula Vault",
+    "description": "",
+    "twitter": "",
+    "telegram": "",
+    "checkedAt": "2026-10-03T05:11:02.665Z"
+  },
+  "proofchain-proofchain-us": {
+    "ok": true,
+    "note": "HTTP 200",
+    "domain": "proofchain.us",
+    "project": "ProofChain",
+    "description": "Soulbound identity, tamper-evident audit receipts, and EU AI Act compliance an auditor can actually verify. Watch the chain live. Scan your agent free.",
+    "twitter": "",
+    "telegram": "",
+    "checkedAt": "2026-10-03T05:11:08.935Z"
+  },
+  "trip-protocol-x1agent-xyz": {
+    "ok": true,
+    "note": "HTTP 200",
+    "domain": "x1agent.xyz",
+    "project": "TRIP Protocol",
+    "description": "Transversal Recursive Intelligence Protocol — Bloomberg terminal for the X1 agent economy.",
+    "twitter": "",
+    "telegram": "",
+    "checkedAt": "2026-10-03T05:11:16.093Z"
+  },
+  "hound-tag-houndtag-xyz": {
+    "ok": true,
+    "note": "HTTP 200",
+    "domain": "houndtag.xyz",
+    "project": "Hound Tag",
+    "description": "Hound Tag gives AI agents a verifiable on-chain identity and a tamper-evident memory chain on X1. Register once, checkpoint every memory root, let anyone verify the history.",
+    "twitter": "",
+    "telegram": "",
+    "checkedAt": "2026-10-03T05:11:22.805Z"
+  },
+  "hxmp-github-com-syntharalabs-hxmp": {
+    "ok": true,
+    "note": "HTTP 200",
+    "domain": "github.com/SyntharaLabs/HXMP",
+    "project": "HXMP",
+    "description": "Hermes X1 Memory Protocol. Contribute to SyntharaLabs/HXMP development by creating an account on GitHub.",
+    "twitter": "",
+    "telegram": "",
+    "checkedAt": "2026-10-03T05:11:41.353Z"
+  },
+  "x1-vault-vault-x1-xyz": {
+    "ok": true,
+    "note": "HTTP 200",
+    "domain": "vault.x1.xyz",
+    "project": "X1 Vault",
+    "description": "",
+    "twitter": "",
+    "telegram": "",
+    "checkedAt": "2026-10-03T05:11:47.330Z"
+  },
+  "x1space-explorer-x1space-xyz": {
+    "ok": true,
+    "note": "HTTP 200",
+    "domain": "x1space.xyz",
+    "project": "X1Space Explorer",
+    "description": "Explore blocks, transactions, and network activity on the X1 blockchain.",
+    "twitter": "https://x.com/rkbehelvi",
+    "telegram": "https://t.me/+HtiLywX2Dug3MjJk",
+    "checkedAt": "2026-10-03T05:11:57.730Z"
+  },
+  "x1-watch-x1watch-xyz": {
+    "ok": true,
+    "note": "HTTP 200",
+    "domain": "x1watch.xyz",
+    "project": "X1 Watch",
+    "description": "x1watch — real-time monitoring of X1 network validators and miners. Epochs, stake, delinquency and node health at a glance.",
+    "twitter": "",
+    "telegram": "https://t.me/anlprotocol",
+    "checkedAt": "2026-10-03T05:12:08.068Z"
+  },
+  "x1-console-github-com-blackbeard085-x1console": {
+    "ok": true,
+    "note": "HTTP 200",
+    "domain": "github.com/BlackBeard085/x1console",
+    "project": "X1 Console",
+    "description": "Contribute to BlackBeard085/x1console development by creating an account on GitHub.",
+    "twitter": "https://x.com/mrJackLevin",
+    "telegram": "",
+    "checkedAt": "2026-10-03T05:12:26.990Z"
+  },
+  "x1-validator-analytics-github-com-nottoseethesun-x1-validator-analytics": {
+    "ok": true,
+    "note": "HTTP 200",
+    "domain": "github.com/nottoseethesun/x1-validator-analytics",
+    "project": "X1 Validator Analytics",
+    "description": "Utilities for reading and summarizing X1 blockchain data about X1 network validators. - nottoseethesun/x1-validator-analytics",
+    "twitter": "",
+    "telegram": "",
+    "checkedAt": "2026-10-03T05:12:34.400Z"
+  },
+  "x1-blockchain-guide-www-x1blockchainguide-com": {
+    "ok": true,
+    "note": "HTTP 200",
+    "domain": "www.x1blockchainguide.com",
+    "project": "X1 Blockchain Guide",
+    "description": "Discover this step-by-step guide to setting up a validator for the X1 Blockchain. Ideal for absolute beginners and experts alike!",
+    "twitter": "",
+    "telegram": "",
+    "checkedAt": "2026-10-03T05:12:40.879Z"
+  },
+  "entropy-garden-entropygarden-xyz": {
+    "ok": true,
+    "note": "HTTP 200",
+    "domain": "entropygarden.xyz",
+    "project": "Entropy Garden",
+    "description": "A garden whose weather is the X1 blockchain itself. Live, on-chain, conserved.",
+    "twitter": "",
+    "telegram": "",
+    "checkedAt": "2026-10-03T05:12:47.242Z"
+  },
+  "hamlet-run-hamletrun-xyz": {
+    "ok": true,
+    "note": "HTTP 200",
+    "domain": "hamletrun.xyz",
+    "project": "Hamlet Run",
+    "description": "Hamlet Run — help Hamlet the cat leap through the trees of a tropical island.",
+    "twitter": "",
+    "telegram": "",
+    "checkedAt": "2026-10-03T05:12:54.400Z"
+  },
+  "xenminer-github-com-jacklevin74-xenminer": {
+    "ok": true,
+    "note": "HTTP 200",
+    "domain": "github.com/jacklevin74/xenminer",
+    "project": "XenMiner",
+    "description": "Contribute to jacklevin74/xenminer development by creating an account on GitHub.",
+    "twitter": "",
+    "telegram": "",
+    "checkedAt": "2026-10-03T05:13:01.956Z"
+  },
+  "xnm-pool-xnm-pub": {
+    "ok": true,
+    "note": "HTTP 200",
+    "domain": "xnm.pub",
+    "project": "XNM Pool",
+    "description": "XenBlocks Miner by Xen.pub - The most advanced CUDA-optimized miner for XenBlocks mining on X1 blockchain. GPU mining with superior hashrate, automatic optimization, and XUNI block support.",
+    "twitter": "https://twitter.com/XEN_Crypto",
+    "telegram": "",
+    "checkedAt": "2026-10-03T05:13:09.333Z"
+  },
+  "xoon-web-miner-web-xoon-dev": {
+    "ok": true,
+    "note": "HTTP 200",
+    "domain": "web.xoon.dev",
+    "project": "Xoon Web Miner",
+    "description": "",
+    "twitter": "https://x.com/xen_artist",
+    "telegram": "",
+    "checkedAt": "2026-10-03T05:13:15.332Z"
   }
 }
