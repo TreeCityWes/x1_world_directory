@@ -118,16 +118,22 @@ async function pause() {
   await p.waitForFunction(() => window.omb.g.tick > 5);
   await p.keyboard.up("KeyD");
   await p.keyboard.press("Escape");
-  await p.waitForTimeout(200);
+  await p.waitForSelector("#veil[open]");
   const a = await at();
   await p.waitForTimeout(3000);
   const c = await at();
   say(a.tick > 5 && c.tick === a.tick, "X1: pause stops the fight", `tick ${a.tick}, still ${c.tick}`);
   await p.keyboard.press("Escape");
-  await p.waitForTimeout(500);
+  // Resume verifies the run with the validator before advancing. Require
+  // progress well before the 12-second automatic resume can trigger.
+  await p.waitForFunction(
+    (tick) => !document.querySelector("#veil[open]") && window.omb.g.tick > tick,
+    c.tick,
+    { timeout: 5000 },
+  );
   say((await at()).tick > c.tick, "X1: the same key resumes it");
   await p.keyboard.press("Escape");
-  await p.waitForTimeout(400);
+  await p.waitForSelector("#veil[open]");
   const d = await at();
   await p.waitForTimeout(10500);
   const e = await at();
