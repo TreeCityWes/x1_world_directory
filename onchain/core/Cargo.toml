@@ -1,0 +1,8 @@
+[package]
+name = "omb-core"
+version = "0.1.0"
+edition = "2021"
+description = "One More Block: the whole game as a deterministic, integer-only simulation."
+
+[lib]
+name = "omb_core"

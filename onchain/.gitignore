@@ -1,0 +1,12 @@
+target/
+.ledger/
+.vite/
+dist/
+*.log
+.keys/
+
+.local-program
+node_modules/
+*-keypair.json
+id.json
+*.pem

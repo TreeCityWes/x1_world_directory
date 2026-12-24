@@ -16,6 +16,8 @@ const eslintConfig = defineConfig([
     "scripts/**",
     "ninja_game/**",
     "tier_list_gen/**",
+    "onchain/**",
+    "public/one-more-block/**",
   ]),
 ]);
 

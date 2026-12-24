@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "npm run build:game && next build",
+    "build:game": "npm --prefix onchain ci --include=dev --no-audit --no-fund && npm --prefix onchain run build -- --base=/one-more-block/ --outDir=../../public/one-more-block",
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",

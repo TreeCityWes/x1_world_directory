@@ -1,0 +1,16 @@
+[package]
+name = "omb-program"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "omb_program"
+
+[dependencies]
+omb-core = { path = "../core" }
+pinocchio = "0.9"
+pinocchio-system = "0.3"
+
+[lints.rust]
+unexpected_cfgs = { level = "allow" }

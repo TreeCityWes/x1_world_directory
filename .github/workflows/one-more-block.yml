@@ -1,0 +1,65 @@
+name: One More Block
+
+on:
+  pull_request:
+    paths: ['onchain/**', '.github/workflows/one-more-block.yml']
+  push:
+    paths: ['onchain/**', '.github/workflows/one-more-block.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  game:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: onchain
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: onchain/package-lock.json
+      - name: Install locked browser dependencies
+        run: |
+          npm ci
+          npm audit --audit-level=high
+      - name: Build and compare the rules
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.95.0
+          bash scripts/build.sh test
+          bash scripts/build.sh wasm
+          git diff --exit-code -- client/public/omb.wasm Cargo.lock
+      - name: Test the client without a validator
+        run: |
+          npm run typecheck
+          npm run build
+          npm test
+          npm run test:browser
+      - name: Install Agave and compile the program
+        run: |
+          file="$RUNNER_TEMP/agave.tar.bz2"
+          curl -fsSL --retry 3 https://github.com/anza-xyz/agave/releases/download/v2.3.0/solana-release-x86_64-unknown-linux-gnu.tar.bz2 -o "$file"
+          echo "56241fbe862495ff01b2b875195e44f94c22e9f2a504591a3ade1b9d82862730  $file" | sha256sum -c -
+          tar -xjf "$file" -C "$RUNNER_TEMP"
+          export PATH="$RUNNER_TEMP/solana-release/bin:$PATH"
+          echo "$RUNNER_TEMP/solana-release/bin" >> "$GITHUB_PATH"
+          bash scripts/build.sh program
+          git diff --exit-code -- Cargo.lock
+      - name: Check authorization, settlement, recovery and replay
+        run: |
+          bash scripts/localnet.sh &
+          validator=$!
+          trap 'kill -TERM "$validator" 2>/dev/null || true; wait "$validator" || true' EXIT
+          npm run test:local
+      - name: Check card expiration and missed deadlines
+        run: |
+          PORT=8999 TICKS=8 bash scripts/localnet.sh &
+          validator=$!
+          trap 'kill -TERM "$validator" 2>/dev/null || true; wait "$validator" || true' EXIT
+          npm run test:fast

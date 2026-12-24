@@ -1,0 +1,757 @@
+/** Ties it together: one clock, one run at a time, one state machine. */
+import { Sim, PHASE, EV, KIND, DASH_BIT, botInput, type GameEvent } from "./sim.ts";
+import { View } from "./view.ts";
+import { Input } from "./input.ts";
+import { Audio } from "./audio.ts";
+import { UI, fmt, short } from "./ui.ts";
+import { recall, verify } from "./history.ts";
+import { Chain, HandChanged, Live, Practice, Replay, connect, type Net, type Run, type Wallet } from "./net.ts";
+import type { Board, Entry } from "./chain.ts";
+
+/** `program` stays null until someone actually deploys there. */
+declare const __LOCAL_PROGRAM__: string | null;
+const NETS: Record<string, Net> = {
+  local: { name: "local", rpc: "http://127.0.0.1:8899", program: __LOCAL_PROGRAM__, faucet: true },
+  testnet: { name: "testnet", rpc: "https://rpc.testnet.x1.xyz", program: null, faucet: false },
+  mainnet: { name: "mainnet", rpc: "https://rpc.mainnet.x1.xyz", program: null, faucet: false },
+};
+const Q = new URLSearchParams(location.search);
+const localHost = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+const requested = Q.get("net") ?? (localHost ? "local" : "testnet");
+const net = requested === "mainnet" || (requested === "local" && localHost) ? NETS[requested] : NETS.testnet;
+/** ?bot plays by itself: used for soak tests and screenshots. */
+const bot = localHost && Q.has("bot") ? Number(Q.get("bot")) || 1 : 0;
+const bankAt = Number(Q.get("bank")) || 99;
+const TICK = 1 / 30,
+  PAUSE_LIMIT = 12,
+  SLOW_LIMIT = 7;
+
+const canvas = document.getElementById("c") as HTMLCanvasElement,
+  ui = new UI(),
+  sfx = new Audio(),
+  view = new View(canvas);
+const assets = import.meta.env.BASE_URL;
+const g = await Sim.load(await (await fetch(assets + "omb.wasm")).arrayBuffer());
+await Promise.all([
+  view.load(assets + "cast.glb"),
+  document.fonts.load("20px Dela"),
+  document.fonts.load("700 20px Chakra"),
+]);
+let mode: "menu" | "draft" | "fight" | "wait" | "end" = "menu",
+  run: Run | null = null,
+  chain: Chain | null = null,
+  wallet: Wallet | null = null,
+  board: Board | null = null,
+  off: string | null = null;
+let acc = 0,
+  speed = 1,
+  wait = 0,
+  debt = 0,
+  stop = 0,
+  slow = 0,
+  lag = 0,
+  paused = false,
+  pauseLeft = PAUSE_LIMIT,
+  last = performance.now(),
+  ended: (() => void) | null = null,
+  busy = false;
+const best = {
+  get: () => Number(localStorage.getItem("omb.best") ?? 0),
+  set: (n: number) => localStorage.setItem("omb.best", String(n)),
+};
+const input = new Input(canvas, view, () => mode === "fight" && !paused);
+
+// ------------------------------------------------------------------- one tick
+const seen = { move: 0, dash: 0, kill: 0 };
+function step() {
+  view.before(g);
+  const tape = run instanceof Replay ? run.next() : 0;
+  if (tape === null) {
+    const f = ended;
+    ended = null;
+    mode = "wait";
+    f?.();
+    return;
+  }
+  const b = run instanceof Replay ? tape : bot ? botInput(g, bot) : input.sample(g);
+  if (b & 63 && !(b & DASH_BIT)) seen.move++;
+  if (b & DASH_BIT) seen.dash++;
+  const hi = g.hi,
+    charges = g.charges,
+    evs = g.step(b);
+  run!.push(b, Math.max(hi, g.hi));
+  const im = view.after(g, evs);
+  stop = Math.max(stop, im.stop);
+  slow = Math.max(slow, im.slow);
+  hear(evs);
+  if (g.charges > charges && g.dashT === 0) sfx.charge();
+}
+let counters = 0;
+function hear(evs: GameEvent[]) {
+  for (const e of evs)
+    switch (e.k) {
+      case EV.DASH:
+        if (e.a !== 100) counters = 0;
+        sfx.dash();
+        break;
+      case EV.HIT:
+        sfx.hit();
+        break;
+      case EV.COUNTER:
+        if (!counters++) sfx.counter();
+        break;
+      case EV.KILL: {
+        const k = e.a & 255;
+        seen.kill++;
+        sfx.kill(!!((e.a >>> 24) & 1), k === KIND.BRUTE || k === KIND.SHADOW, g.combo);
+        if (k === KIND.SHADOW) {
+          sfx.gong();
+          ui.say("Shadow slain", "All hearts restored");
+          sfx.boss = false;
+        }
+        break;
+      }
+      case EV.DASH_END:
+        if (counters || e.a > 1) {
+          const p = view.project(e.x, 2.2, e.y);
+          const title = [
+            counters ? (counters > 1 ? "Counter ×" + counters : "Counter") : "",
+            e.a > 1 ? e.a + " in one" : "",
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          ui.float(
+            title,
+            Math.min(innerWidth - 115, Math.max(115, p.x)),
+            Math.max(100, p.y - 48),
+            counters || e.a > 4 ? "gold" : "cyan",
+            Math.min(innerWidth < 600 ? 17 : 30, 20 + e.a * 2),
+          );
+          counters = 0;
+        }
+        break;
+      case EV.HURT:
+        sfx.hurt();
+        break;
+      case EV.THROW:
+        sfx.star();
+        break;
+      case EV.ZAP:
+        sfx.zap();
+        break;
+      case EV.BOOM:
+        sfx.boom(!!(e.a >> 16));
+        break;
+      case EV.SLAM:
+        sfx.boom(true);
+        break;
+      case EV.HEAL:
+        sfx.heal();
+        break;
+      case EV.COMBO_LOST:
+        if (e.a > 12) sfx.lost();
+        break;
+      case EV.BOSS:
+        sfx.gong();
+        sfx.boss = true;
+        ui.say("The shadow", `${champion()} is here`);
+        break;
+      case EV.DEATH:
+        sfx.death();
+        break;
+      case EV.WAVE_CLEAR:
+        sfx.clear(e.a === 0);
+        break;
+    }
+}
+function champion() {
+  const id =
+    run instanceof Replay ? run.tape.champion : run instanceof Live ? run.champion : board?.top[0]?.player;
+  return !id || /^1+$/.test(id) ? "a nameless ninja" : short(id);
+}
+
+// ------------------------------------------------------------------ the clock
+function frame(now: number) {
+  requestAnimationFrame(frame);
+  const real = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  let dt = 0;
+  if (mode === "fight" && !paused && (g.phase !== PHASE.FIGHT || run?.stats.state === "lost")) {
+    mode = "wait";
+    const signal = ended;
+    ended = null;
+    signal?.();
+  }
+  if (mode === "fight" && !paused) {
+    // the first wave starts when you do; X1's clock is running, so a live run waits less
+    if (
+      g.wave === 1 &&
+      g.waveTick === 0 &&
+      !bot &&
+      !(run instanceof Replay) &&
+      (wait -= real) > 0 &&
+      !input.any()
+    ) {
+      view.aim = input.aim(g);
+      ui.stick(input.pad);
+      view.frame(g, 1, real, real);
+      coach();
+      ui.tick(g, { live: run!.live, ...run!.stats }, champion(), real);
+      return;
+    }
+    let ts = 1;
+    if (stop > 0) {
+      stop -= real;
+      ts = 0;
+    } else if (slow > 0) {
+      slow -= real;
+      ts = 0.3;
+    }
+    // X1 allows a wave about 30 s of slack; spend only a little of it on drama
+    if (ts < 1 && run!.live) {
+      lag += real * (1 - ts);
+      if (lag > SLOW_LIMIT) ts = 1;
+    }
+    view.slowmo = ts < 1 && stop <= 0 ? 0.7 : 0;
+    if (debt > 0 && ts === 1) {
+      ts = 0.88;
+      debt -= real * 0.12;
+    }
+    dt = real * ts * speed;
+    acc += dt;
+    if (input.urgent && ts > 0.5 && g.charges > 0 && g.dashT === 0 && acc < TICK && acc > TICK * 0.15) {
+      debt += TICK - acc;
+      acc = TICK;
+    } // answer a dash now, repay the time after
+    while (acc >= TICK && g.phase === PHASE.FIGHT && mode === "fight") {
+      acc -= TICK;
+      step();
+      if (stop > 0) {
+        acc = Math.min(acc, TICK * 0.99);
+        break;
+      }
+    }
+    const a = bot || run instanceof Replay ? null : input.aim(g);
+    view.aim = a;
+    ui.stick(input.pad);
+    coach();
+    if (g.phase !== PHASE.FIGHT) {
+      const f = ended;
+      ended = null;
+      mode = "wait";
+      f?.();
+    }
+  } else {
+    view.slowmo = mode === "wait" ? 0.2 : 0;
+    dt = mode === "wait" || mode === "end" ? real * (slow > 0 ? 0.35 : 1) : real;
+    slow = Math.max(0, slow - real);
+    if (paused) {
+      dt = 0;
+      if (run?.live && !resuming) {
+        pauseLeft = Math.max(0, (pauseDeadline - Date.now()) / 1000);
+        if (!pauseLeft) void resume();
+        else ui.veilText(`X1 keeps making blocks. Resuming in ${Math.ceil(pauseLeft)} s.`);
+      }
+    }
+  }
+  const k = mode === "fight" ? Math.max(0, Math.min(1, acc / TICK)) : 1;
+  view.frame(g, k, dt, real);
+  if (run) ui.tick(g, { live: run.live, ...run.stats }, champion(), real);
+  sfx.level =
+    mode !== "fight"
+      ? 0
+      : g.combo > 80 || g.wave > 9
+        ? 4
+        : g.combo > 30 || g.wave > 5
+          ? 3
+          : g.wave > 1 || g.combo > 10
+            ? 2
+            : 1;
+}
+function coach() {
+  if (bot || run instanceof Replay || g.wave !== 1 || best.get() > 3000) {
+    ui.hint(null);
+    return;
+  }
+  const t = input.touch;
+  ui.hint(
+    seen.move < 20
+      ? t
+        ? "Drag on the left side to move"
+        : "<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to move"
+      : seen.dash < 3
+        ? t
+          ? "Swipe on the right side to dash through them"
+          : "<kbd>Click</kbd> to aim a dash or <kbd>Space</kbd> to dash forward"
+        : seen.kill < 14
+          ? "A dash that kills gives its charge back. Keep cutting."
+          : null,
+  );
+}
+let pauseDeadline = 0,
+  resuming = false;
+function pause(suspended = false) {
+  if (mode !== "fight" || paused || (!suspended && run?.live && pauseLeft <= 0)) return;
+  paused = true;
+  input.clear();
+  pauseDeadline = Date.now() + pauseLeft * 1000;
+  const current = run;
+  void ui
+    .veil(
+      "Paused",
+      run?.live ? "The block clock is still running." : "Take your time.",
+      "Continue",
+      run instanceof Replay ? "Leave replay" : run instanceof Practice ? "Leave practice" : undefined,
+      true,
+    )
+    .then((ok) => {
+      if (!paused || resuming || current !== run) return;
+      if (!ok) {
+        if (current instanceof Replay) document.getElementById("leave")?.click();
+        else if (current instanceof Practice) {
+          current.quit = true;
+          const signal = ended;
+          ended = null;
+          signal?.();
+        }
+        return;
+      }
+      void resume();
+    });
+}
+async function resume() {
+  if (resuming || !paused || document.hidden) return;
+  resuming = true;
+  try {
+    if (run instanceof Live) {
+      pauseLeft = Math.max(0, (pauseDeadline - Date.now()) / 1000);
+      void ui.veil("Checking the run", "Confirming your last move");
+      await run.resume().catch(() => {
+        run!.stats.state = "lost";
+      });
+    }
+    ui.unveil();
+    paused = false;
+    last = performance.now();
+    input.clear();
+    canvas.focus({ preventScroll: true });
+  } finally {
+    resuming = false;
+  }
+}
+
+function shadowPreview() {
+  const lunges = 1 + Math.min(Math.floor((g.wave + 1) / 5) - 1, 1 + g.boss[2]);
+  return `Shadow · ${lunges} ${g.boss[1] > 1 ? "long " : ""}lunge${lunges === 1 ? "" : "s"} · ${3 + 2 * g.boss[5]} blades. Cut during recovery for double damage. `;
+}
+
+let draftAbort: AbortController | undefined;
+async function choose(r: Run, film: Replay | null, gained: number, flawless: boolean) {
+  if (film?.choice === 3) return 3;
+  const low = r instanceof Live && r.needsFuel;
+  if (bot && !film) {
+    await until(0.9);
+    return low || g.wave >= bankAt ? 3 : g.wave % 3;
+  }
+  const ctrl = (draftAbort = new AbortController());
+  let checking = false;
+  const timer =
+    r instanceof Live
+      ? setInterval(async () => {
+          if (checking || ctrl.signal.aborted) return;
+          checking = true;
+          try {
+            if ((await r.stale()) && !ctrl.signal.aborted) ctrl.abort();
+          } catch {
+            /* The program also validates the hand at submission. */
+          } finally {
+            checking = false;
+          }
+        }, 3500)
+      : 0;
+  try {
+    return await ui.draft(
+      g,
+      {
+        gained,
+        flawless,
+        low,
+        signal: ctrl.signal,
+        auto: film?.choice,
+        next: film ? null : rival(),
+        boss: shadowPreview(),
+        balance: r instanceof Live ? r.balance : undefined,
+      },
+      () => sfx.hover(),
+    );
+  } finally {
+    clearInterval(timer);
+    draftAbort = undefined;
+    ctrl.abort();
+  }
+}
+async function openLive(recoverOnly: boolean) {
+  if (!net.program || off || (bot && !net.faucet)) throw Error("Live play unavailable");
+  void ui.veil("Entering the field", "Connecting");
+  wallet ??= await connect(net);
+  chain ??= new Chain(net);
+  await refresh();
+  const prior = await chain.pending(wallet.publicKey);
+  if (prior) {
+    const ph = prior.game[41],
+      bank = ph === PHASE.DRAFT && prior.game[40] > 0;
+    const finished = ph === PHASE.BANKED || ph === PHASE.DEAD;
+    const balance = prior.funded ? await chain.c.getBalance(prior.session) : 0;
+    const label = finished ? "Post score" : bank ? "Bank & close" : "Close unfinished run";
+    const ok = await ui.veil(
+      "Recover run",
+      `Wave ${prior.game[40]} · ${fmt(new DataView(prior.game.buffer, prior.game.byteOffset).getUint32(8, true))} points. ${finished || bank ? "Save this result and" : "Lose unbanked points and"} reclaim ${(balance / 1e9).toFixed(4)} XNT plus run rent.`,
+      label,
+      "Keep for later",
+    );
+    if (ok) {
+      void ui.veil("Recovering", "Checking the score and refund");
+      const posted = await Live.recover(chain, wallet, prior);
+      await refresh().catch(() => {
+        board = null;
+      });
+      ui.toast(posted ? "Score posted. Run closed and funds returned." : "Run closed and funds returned.");
+    }
+    return null;
+  }
+  if (recoverOnly) {
+    ui.toast("No pending run or refund for this wallet.");
+    return null;
+  }
+  if (
+    !wallet.local &&
+    !(await ui.veil(
+      "Start on X1?",
+      "Set aside 1 XNT for network fees, plus the run’s rent and opening fee. The program returns the unused balance and rent when you finish. If interrupted, use Recover run.",
+      "Approve in wallet",
+      "Cancel",
+    ))
+  )
+    return null;
+  void ui.veil("Entering the field", "Opening your run");
+  return Live.start(chain, wallet, g, (s) => ui.veilText(s));
+}
+async function loadFilm(watch: Entry) {
+  const controller = new AbortController();
+  void ui.veil("Reading the chain", `Retrieving ${short(watch.player)}’s run`, "Cancel").then((cancel) => {
+    if (cancel) controller.abort();
+  });
+  const tape = await recall(
+    chain!.c,
+    chain!.p,
+    watch,
+    (n) => ui.veilText(`${n} transactions read`),
+    controller.signal,
+  );
+  verify(g, tape, watch);
+  return new Replay(g, watch, tape);
+}
+
+const until = (s: number) => new Promise<void>((r) => setTimeout(r, s * 1000));
+async function play(live: boolean, watch?: Entry, recoverOnly = false) {
+  if (busy) return;
+  busy = true;
+  paused = false;
+  sfx.wake();
+  mode = "wait";
+  input.clear();
+  try {
+    run = live
+      ? await openLive(recoverOnly)
+      : watch
+        ? await loadFilm(watch)
+        : new Practice(g, board?.top[0]?.build);
+    if (!run) return menu();
+    const r = run,
+      film = r instanceof Replay ? r : null;
+    view.reset(g);
+    view.shot = "draft";
+    ui.clear();
+    ui.showHud(true, live);
+    if (film)
+      ui.film(
+        short(film.entry.player),
+        film.tape.txs,
+        () => {
+          film.quit = true;
+          draftAbort?.abort();
+          const f = ended;
+          ended = null;
+          f?.();
+        },
+        () => (speed = speed === 1 ? 3 : 1),
+      );
+    counters = 0;
+    speed = 1;
+    wire();
+    Object.assign(seen, { move: 0, dash: 0, kill: 0 });
+    let before = 0,
+      flawless = false;
+    if (warp && !film && !live) await skip();
+    for (;;) {
+      await r.deal();
+      if (film?.quit) return menu();
+      mode = "draft";
+      view.shot = "draft";
+      sfx.boss = false;
+      const pick = await choose(r, film, g.score - before, flawless);
+      if (film?.quit) return menu();
+      if (pick === 3) {
+        if (live)
+          void ui.veil(
+            "Banking",
+            `Waiting for confirmation of ${fmt(g.score)} points. Keep this tab open or use Recover run later.`,
+          );
+        await r.bank();
+        sfx.bank();
+        break;
+      }
+      try {
+        if (pick < 0) throw new HandChanged();
+        const gold = !!(g.cards[pick] & 128);
+        await Promise.all([r.pick(pick), until(bot ? 0.1 : 0.4)]);
+        sfx.take(gold);
+      } catch (e) {
+        if (!(e instanceof HandChanged)) throw e;
+        ui.toast("The previous hand expired. Choose again from these new cards.");
+        continue;
+      }
+      if (film?.quit) return menu();
+      ui.clear();
+      ui.build(g.ups, g.technique);
+      before = g.score;
+      view.reset(g);
+      view.shot = "play";
+      view.before(g);
+      canvas.focus({ preventScroll: true });
+      acc = debt = stop = slow = lag = 0;
+      pauseLeft = PAUSE_LIMIT;
+      wait = live ? 6 : Infinity;
+      input.clear();
+      mode = "fight";
+      ui.say(`Wave ${g.wave}`, g.wave % 5 === 0 ? `The shadow of ${champion()} is coming` : (NEW[g.wave] ?? ""));
+      for (;;) {
+        await new Promise<void>((resolve) => {
+          ended = resolve;
+        });
+        if (film?.quit || (r instanceof Practice && r.quit)) return menu();
+        if (!(r instanceof Live)) break;
+        if (r.stats.state !== "lost" && g.phase !== PHASE.FIGHT) {
+          try {
+            await r.settle();
+            break;
+          } catch {
+            r.stats.state = "lost";
+          }
+        }
+        if (r.stats.state === "lost") {
+          if (
+            !(await ui.veil(
+              "Connection interrupted",
+              "Moves are waiting for confirmation. X1’s clock keeps running. You can also recover this run from the menu.",
+              "Retry",
+              "Menu",
+            ))
+          )
+            return menu();
+          void ui.veil("Reconnecting", "Checking your last confirmed move");
+          try {
+            await r.resume(true);
+          } catch {
+            r.stats.state = "lost";
+          }
+          ui.unveil();
+          if (r.stats.state === "lost") {
+            mode = "fight";
+            continue;
+          }
+        }
+        mode = "fight";
+        last = performance.now();
+        input.clear();
+      }
+      const fell = g.phase === PHASE.DEAD;
+      view.shot = fell ? "dead" : "draft";
+      flawless = !fell && g.bytes[56] === 0 && !g.alive && !g.left && !g.bossUp;
+      await until(fell ? 1.45 : 0.85);
+      if (film?.quit) return menu();
+      if (fell) break;
+    }
+    const banked = g.phase === PHASE.BANKED,
+      prev = best.get(),
+      score = g.score;
+    const mine = wallet?.publicKey.toBase58(),
+      old = board?.top.find((e) => e.player === mine)?.score ?? 0;
+    view.shot = "dead";
+    sfx.boss = false;
+    if (!live && !film && !warp && !bot && score > prev) best.set(score);
+    let proof = "";
+    if (live) {
+      mode = "wait";
+      void ui.veil("Saving your run", "Checking the score and the remaining session balance");
+      await r.finish((text) => ui.veilText(text));
+      await refresh().catch(() => {
+        board = null;
+      });
+      const at = board?.top.findIndex((e) => e.player === mine && e.score === score) ?? -1;
+      const cost = net.faucet
+        ? "on the local validator"
+        : Number.isFinite(r.stats.spent)
+          ? `with ${r.stats.spent.toFixed(4)} XNT in session fees`
+          : "on X1";
+      const moves =
+        r.stats.sent === r.stats.proven && g.killer !== 6
+          ? `all ${fmt(r.stats.proven)} of your moves`
+          : `${fmt(r.stats.proven)} of ${fmt(r.stats.sent)} moves`;
+      proof = `X1 replayed ${moves} ${cost}. Refund confirmed.${at >= 0 ? " Rank " + (at + 1) + "." : ""}`;
+    }
+    mode = "end";
+    ui.end(
+      g,
+      {
+        banked,
+        best: Math.max(prev, score),
+        prev: live ? old : prev,
+        live,
+        why: film
+          ? `${film.stats.note}Verified against ${film.tape.txs} transactions.`
+          : r.stats.note || undefined,
+        watch: film ? short(film.entry.player) : undefined,
+      },
+      () => void play(live),
+      menu,
+    );
+    if (proof) ui.proof(proof);
+  } catch (e) {
+    menu();
+    if (!(e instanceof DOMException && e.name === "AbortError"))
+      ui.toast(e instanceof Error ? e.message : "Could not complete this run");
+    return;
+  } finally {
+    busy = false;
+  }
+  if (bot && !watch && !live) {
+    await until(3);
+    void play(false);
+  }
+}
+
+/** ?wave=N: let the bot play unseen up to wave N, to look at late waves without an hour of practice. */
+const warp = localHost ? Math.min(15, Number(Q.get("wave")) || 0) : 0;
+async function skip() {
+  for (let tries = 0; tries < 400 && !run!.live; tries++) {
+    g.init(board?.top[0]?.build ?? Uint8Array.of(1, 1, 0, 1, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0));
+    while (g.wave < warp - 1 && g.phase !== PHASE.DEAD) {
+      await run!.deal();
+      await run!.pick(g.wave % 3);
+      while (g.phase === PHASE.FIGHT) g.step(botInput(g, 1));
+    }
+    if (g.phase !== PHASE.DEAD) return;
+  }
+}
+const NEW: Record<number, string> = {
+  1: "",
+  2: "Foxes leap where they look",
+  3: "Lanterns take everyone with them",
+  4: "Archers keep their distance",
+  6: "Dodge the brute’s slam, then cut",
+};
+/** The nearest score worth staying for. */
+function rival() {
+  const above = board?.top.filter((e) => e.score > g.score);
+  if (!run?.live) {
+    const b = best.get();
+    return b > g.score && b - g.score < g.score ? `${fmt(b - g.score)} more beats your best.` : null;
+  }
+  if (!above?.length) return board?.top.length ? "You are ahead of everyone." : null;
+  const e = above[above.length - 1];
+  return `${fmt(e.score - g.score)} more passes ${short(e.player)}.`;
+}
+async function refresh() {
+  if (chain) board = await chain.board();
+}
+function menu() {
+  paused = resuming = false;
+  ended = null;
+  input.clear();
+  mode = "menu";
+  run = null;
+  view.shot = "menu";
+  view.aim = null;
+  g.init();
+  view.reset(g);
+  sfx.boss = false;
+  ui.menu(
+    { local: net.faucet, live: off, best: best.get(), board, me: wallet?.publicKey.toBase58() },
+    (l, recover) => void play(l, undefined, recover),
+    (e) => void play(false, e),
+    input.touch,
+  );
+}
+function wire() {
+  const m = document.getElementById("mute")!;
+  const paint = () => {
+    m.style.opacity = sfx.muted ? "0.45" : "1";
+  };
+  m.onclick = () => {
+    sfx.mute(!sfx.muted);
+    paint();
+  };
+  paint();
+  document.getElementById("pause")!.onclick = () => pause();
+}
+input.onDash = () => {
+  if (g.charges === 0 && !g.dashT) sfx.empty();
+};
+input.onKey = (k) => {
+  sfx.wake();
+  if (k === "Escape" || k === "KeyP") {
+    if (paused) {
+      if (k === "KeyP") void resume();
+    } else pause();
+  }
+  if (k === "KeyM") document.getElementById("mute")?.click();
+  if (k === "Enter" && !busy && (document.activeElement === document.body || !document.activeElement)) {
+    if (mode === "menu") void play(false);
+    else if (mode === "end") document.getElementById("again")?.click();
+  }
+  if (k === "KeyR" && mode === "end") document.getElementById("again")?.click();
+};
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && mode === "fight") pause(true);
+  else if (!document.hidden && paused && run?.live && Date.now() >= pauseDeadline) void resume();
+});
+
+if (!net.program) off = "Play on X1 opens once the program is deployed. Practice is the same game.";
+else
+  try {
+    chain = new Chain(net);
+    await refresh();
+    if (!board) off = `The scoreboard has not been created on ${net.name} yet. Practice is the same game.`;
+  } catch {
+    chain = null;
+    off = `Can't reach X1 (${net.name}) right now. Practice still works.`;
+  }
+menu();
+view.cut();
+requestAnimationFrame(frame);
+if (localHost)
+  Object.assign(window, {
+    omb: {
+      g,
+      view,
+      sfx,
+      get mode() {
+        return mode;
+      },
+      get run() {
+        return run;
+      },
+    },
+  });
+if (bot) void play(Q.has("live") && net.faucet && !off);

@@ -19,6 +19,7 @@
 
 # production
 /build
+/public/one-more-block/
 
 # misc
 .DS_Store

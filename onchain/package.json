@@ -1,0 +1,30 @@
+{
+  "name": "one-more-block",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --config client/vite.config.mjs",
+    "build": "vite build --config client/vite.config.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --experimental-transform-types --test scripts/client.test.mjs",
+    "test:browser": "node scripts/input-check.mjs touch && node scripts/flow-check.mjs offline",
+    "test:local": "node scripts/attack-check.mjs && node scripts/session-check.mjs && node scripts/replay-check.mjs 3 7 125 && node scripts/input-check.mjs pause && node scripts/flow-check.mjs local && node scripts/history-check.mjs",
+    "test:fast": "node scripts/expired-check.mjs && node scripts/flow-check.mjs fast"
+  },
+  "dependencies": {
+    "@solana/web3.js": "1.99.0",
+    "buffer": "6.0.3",
+    "three": "0.185.1"
+  },
+  "devDependencies": {
+    "@types/three": "0.185.0",
+    "playwright-core": "1.61.1",
+    "typescript": "5.9.3",
+    "vite": "8.4.6"
+  },
+  "overrides": {
+    "@solana/web3.js": {
+      "jayson": "5.1.0"
+    }
+  }
+}
