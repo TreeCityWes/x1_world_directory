@@ -116,6 +116,8 @@ try {
     { timeout: 30_000 },
   );
   pass("landing menu rendered");
+  await page.locator('a[href="/one-more-block"]').waitFor({ state: "visible" });
+  pass("desktop game menu links to One More Block");
 
   // the canvas debug hook mounts with the 3D bundle
   await page.waitForFunction(() => !!window.__x1dbg, undefined, { timeout: 30_000 });
@@ -250,6 +252,8 @@ try {
     if (m.type() === "error") mobileErrors.push(m.text());
   });
   await mobile.goto(URL, { waitUntil: "networkidle", timeout: 30_000 });
+  await mobile.locator('a[href="/one-more-block"]').waitFor({ state: "visible" });
+  pass("mobile game menu links to One More Block");
   const mobileMenu = await mobile.evaluate(() => {
     const start = [...document.querySelectorAll("button")].find(
       (b) => /start normal run/i.test(b.textContent) && b.getBoundingClientRect().height > 0,

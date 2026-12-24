@@ -17,19 +17,23 @@ const browser = await chromium.launch({
 });
 const base = srv.resolvedUrls.local[0];
 const errors = [];
+// GitHub's Linux runner renders WebGL in software. Keep the CSS viewport and
+// input coordinates intact while reducing the number of pixels it shades.
+const software = process.env.GITHUB_ACTIONS === "true";
 async function open(query = "", touch = false) {
   const page = await browser.newPage({
     viewport: touch ? { width: 390, height: 844 } : { width: 1280, height: 720 },
+    deviceScaleFactor: software ? 0.5 : 1,
     hasTouch: touch,
     isMobile: touch,
   });
-  page.setDefaultTimeout(15000);
+  page.setDefaultTimeout(software ? 45000 : 15000);
   page.on("pageerror", (e) => errors.push(e.message));
   if (suite === "fast")
     await page.route("http://127.0.0.1:8899/**", (route) =>
       route.continue({ url: route.request().url().replace(":8899", ":8999") }),
     );
-  await page.goto(base + "?" + query);
+  await page.goto(base + "?" + (software ? "low&" : "") + query);
   await page.waitForFunction(() => window.omb);
   return page;
 }

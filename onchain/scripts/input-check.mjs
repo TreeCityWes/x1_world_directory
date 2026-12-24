@@ -24,10 +24,11 @@ const say = (ok, what, more = "") => {
   console.log(ok ? "ok  " : "BAD ", what, more);
 };
 const open = async (o) => {
-  const p = await b.newPage(o),
+  const software = process.env.GITHUB_ACTIONS === "true";
+  const p = await b.newPage(software ? { ...o, deviceScaleFactor: 0.5 } : o),
     errs = [];
   p.on("pageerror", (e) => errs.push(String(e)));
-  await p.goto(base);
+  await p.goto(software ? base + "?low" : base);
   await p.waitForFunction(() => window.omb, undefined, { timeout: 25000 });
   return {
     p,
@@ -113,7 +114,9 @@ async function pause() {
   await p.keyboard.press("1");
   await p.waitForFunction(() => window.omb.mode === "fight");
   await p.waitForTimeout(300);
-  await p.keyboard.press("KeyD", { delay: 700 });
+  await p.keyboard.down("KeyD");
+  await p.waitForFunction(() => window.omb.g.tick > 5);
+  await p.keyboard.up("KeyD");
   await p.keyboard.press("Escape");
   await p.waitForTimeout(200);
   const a = await at();

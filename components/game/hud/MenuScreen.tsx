@@ -48,9 +48,17 @@ export function MenuScreen() {
           </div>
         )}
 
-        <p className="font-mono text-[11px] uppercase tracking-[0.24em] text-gold">
-          select your character
-        </p>
+        <div className="flex flex-wrap items-center justify-center gap-x-5 px-3">
+          <p className="font-mono text-[11px] uppercase tracking-[0.24em] text-gold">
+            select your character
+          </p>
+          <a
+            href="/one-more-block"
+            className="inline-flex min-h-11 items-center rounded-md px-2 font-mono text-xs text-cyan underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-cyan"
+          >
+            Play One More Block · Free practice →
+          </a>
+        </div>
         <CharacterSelect />
 
         {/* weekly mutator — always visible, including Standard Conditions */}
@@ -237,12 +245,6 @@ export function MenuScreen() {
             )}
           </div>
         </div>
-        <a
-          href="/one-more-block"
-          className="mt-3 inline-flex min-h-11 items-center rounded-md px-3 font-mono text-xs text-cyan underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-cyan"
-        >
-          Play One More Block · Free practice →
-        </a>
       </div>
     </motion.div>
   );
