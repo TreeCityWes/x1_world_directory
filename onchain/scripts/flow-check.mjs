@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
 import { fileURLToPath } from "node:url";
+import { sampleValidatorFrames } from "./validator-browser.mjs";
 
 const suite = process.argv[2] ?? "offline";
 const srv = await createServer({
@@ -29,6 +30,7 @@ async function open(query = "", touch = false) {
   });
   page.setDefaultTimeout(software ? 45000 : 15000);
   page.on("pageerror", (e) => errors.push(e.message));
+  if (suite === "local" || suite === "fast") await sampleValidatorFrames(page);
   if (suite === "fast")
     await page.route("http://127.0.0.1:8899/**", (route) =>
       route.continue({ url: route.request().url().replace(":8899", ":8999") }),

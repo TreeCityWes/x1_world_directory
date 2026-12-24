@@ -2,6 +2,7 @@
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
 import { fileURLToPath } from "node:url";
+import { sampleValidatorFrames } from "./validator-browser.mjs";
 const srv = await createServer({
   configFile: fileURLToPath(new URL("../client/vite.config.mjs", import.meta.url)),
   server: { port: 0, watch: null, hmr: false },
@@ -23,11 +24,12 @@ const say = (ok, what, more = "") => {
   if (!ok) bad++;
   console.log(ok ? "ok  " : "BAD ", what, more);
 };
-const open = async (o) => {
+const open = async (o, live = false) => {
   const software = process.env.GITHUB_ACTIONS === "true";
   const p = await b.newPage(software ? { ...o, deviceScaleFactor: 0.5 } : o),
     errs = [];
   p.on("pageerror", (e) => errs.push(String(e)));
+  if (live) await sampleValidatorFrames(p);
   await p.goto(software ? base + "?low" : base);
   await p.waitForFunction(() => window.omb, undefined, { timeout: 25000 });
   return {
@@ -107,7 +109,7 @@ async function touch() {
   await p.close();
 }
 async function pause() {
-  const { p, errs, at } = await open({ viewport: { width: 1280, height: 720 } });
+  const { p, errs, at } = await open({ viewport: { width: 1280, height: 720 } }, true);
   await p.click("#live");
   await p.waitForSelector(".card", { timeout: 25000 });
   await p.waitForTimeout(500);

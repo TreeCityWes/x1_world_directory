@@ -14,9 +14,11 @@ fi
 ledger=$(mktemp -d "/tmp/omb-$P-XXXXXXXX")
 trap 'rmdir --ignore-fail-on-non-empty "$ledger" 2>/dev/null || true' EXIT
 echo "Local validator on 127.0.0.1:$P · disposable ledger $ledger"
+# The default 10,000 shreds can prune the opening transactions before the
+# browser and history checks finish. Keep the disposable ledger bounded.
 solana-test-validator --quiet --ledger "$ledger" --rpc-port "$P" --faucet-port $((P + 1001)) --gossip-port $((P + 2001)) \
   --dynamic-port-range $((P + 2002))-$((P + 2040)) --ticks-per-slot "${TICKS:-64}" --bind-address 127.0.0.1 \
-  --bpf-program "$PROGRAM" "$D/omb_program.so" &
+  --limit-ledger-size 250000 --bpf-program "$PROGRAM" "$D/omb_program.so" &
 pid=$!
 trap 'kill -TERM "$pid" 2>/dev/null || true' TERM INT
 wait "$pid" || status=$?
