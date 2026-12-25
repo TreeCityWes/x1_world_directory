@@ -383,7 +383,8 @@ async function choose(r: Run, film: Replay | null, gained: number, flawless: boo
         auto: film?.choice,
         next: film ? null : rival(),
         boss: shadowPreview(),
-        balance: r instanceof Live ? r.balance + (mainnet ? " XNT" : " test XNT") : undefined,
+        balance: r instanceof Live && wallet
+          ? r.balance + (mainnet ? " XNT" : " test XNT") + " · " + short(wallet.publicKey.toBase58()) : undefined,
       },
       () => sfx.hover(),
     );
@@ -443,6 +444,7 @@ async function loadFilm(watch: Entry) {
 const until = (s: number) => new Promise<void>((r) => setTimeout(r, s * 1000));
 async function play(live: boolean, watch?: Entry, recoverOnly = false) {
   if (busy) return;
+  let stopWatching: (() => void) | undefined;
   busy = true;
   paused = false;
   sfx.wake();
@@ -461,6 +463,17 @@ async function play(live: boolean, watch?: Entry, recoverOnly = false) {
     view.shot = "draft";
     ui.clear();
     ui.showHud(true, live);
+    if (live && wallet && !wallet.local) {
+      const owner = short(wallet.publicKey.toBase58());
+      const identity = document.createElement("b");
+      identity.textContent = owner;
+      identity.title = wallet.publicKey.toBase58();
+      document.getElementById("chain")?.prepend(identity);
+      stopWatching = wallet.watchAccount?.(() => {
+        identity.textContent = "Funded by " + owner;
+        ui.toast(`Wallet disconnected or changed. This run still spends the session budget for ${owner}. Refunds return there.`);
+      });
+    }
     if (film)
       ui.film(
         short(film.entry.player),
@@ -621,6 +634,7 @@ async function play(live: boolean, watch?: Entry, recoverOnly = false) {
       ui.toast(e instanceof Error ? e.message : "Could not complete this run");
     return;
   } finally {
+    stopWatching?.();
     busy = false;
   }
   if (bot && !watch && !live) {

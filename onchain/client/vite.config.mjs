@@ -13,6 +13,7 @@ const commit = process.env.VERCEL_GIT_COMMIT_SHA || process.env.GITHUB_SHA || ((
 if (!mainnet && (process.env.OMB_MAINNET_PROGRAM || process.env.OMB_MAINNET_AUTHORITY))
   throw Error("Configured mainnet addresses require an explicit recover or live mode");
 export default {
+  css: { postcss: { plugins: [] } },
   root: fileURLToPath(new URL(".", import.meta.url)),
   define: {
     __MAINNET__: JSON.stringify(mainnet),

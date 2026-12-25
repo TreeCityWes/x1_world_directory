@@ -122,7 +122,10 @@ test("testnet rejects the wrong network and an unverified program even when the 
 
 test("wallet connection supports an injected X1 wallet and rejects an account change", async () => {
   let signed = 0;
+  const listeners = new Map();
   const provider = {
+    on: (name, listener) => listeners.set(name, listener),
+    removeListener: (name, listener) => { if (listeners.get(name) === listener) listeners.delete(name); },
     connect: async () => ({ publicKey: player }),
     signTransaction: async (tx) => { signed++; return tx; },
   };
@@ -132,6 +135,16 @@ test("wallet connection supports an injected X1 wallet and rejects an account ch
     const wallet = await connect(TESTNET);
     assert.equal(wallet.local, false);
     assert(wallet.publicKey.equals(player));
+    let warnings = 0;
+    const stop = wallet.watchAccount(() => warnings++);
+    try {
+      listeners.get("accountChanged")(player);
+      assert.equal(warnings, 0);
+      listeners.get("accountChanged")(p.id);
+      listeners.get("disconnect")();
+      assert.equal(warnings, 1);
+    } finally { stop(); }
+    assert.equal(listeners.size, 0);
     await wallet.sign({});
     provider.publicKey = Keypair.generate().publicKey;
     assert.throws(() => wallet.sign({}), /account changed/);
@@ -190,6 +203,36 @@ test("public receipts survive reloads until confirmed or expired, isolated by ne
     await assert.rejects(receipt().reconcile(rpc, player, read), /pending/);
     height++;
     await receipt().reconcile(rpc, player, read);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous);
+    else delete globalThis.localStorage;
+  }
+});
+
+test("damaged local receipts allow recovery of a chain-checked session only", async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const rpc = { getSlot: async commitment => { assert.equal(commitment, "finalized"); return 53; } };
+  const close = { player, session: p.id, kind: "close" }, signature = "1".repeat(64);
+  try {
+    for (let raw of ["{", "{}", "null", ""]) {
+      const receipts = new Settlement("corrupt");
+      Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+        getItem: () => raw, setItem: (_, value) => { raw = value; }, removeItem: () => { raw = null; },
+      } });
+      await assert.rejects(receipts.reconcile(rpc, player, async () => null), /damaged/);
+      assert.throws(() => receipts.remember(close, signature, 100), /damaged/);
+      const prior = await receipts.reconcile(rpc, player, async slot => {
+        assert.equal(slot, 53);
+        return { session: p.id };
+      });
+      assert(prior.session.equals(p.id));
+      assert.throws(() => receipts.remember({ ...close, kind: "start" }, signature, 100), /damaged/);
+      assert.throws(() => receipts.remember({ ...close, session: player }, signature, 100), /damaged/);
+      receipts.remember(close, signature, 100);
+      assert.throws(() => receipts.remember(close, signature, 100), /pending/);
+      receipts.clear(player, signature);
+      assert.equal(raw, null);
+    }
   } finally {
     if (previous) Object.defineProperty(globalThis, "localStorage", previous);
     else delete globalThis.localStorage;

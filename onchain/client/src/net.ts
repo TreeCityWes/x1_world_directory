@@ -113,7 +113,10 @@ export class Replay implements Run {
   async finish() {}
 }
 
-export type Wallet = { publicKey: PublicKey; sign(tx: Transaction): Promise<Transaction>; local: boolean; provider: string };
+export type Wallet = {
+  publicKey: PublicKey; sign(tx: Transaction): Promise<Transaction>; local: boolean; provider: string;
+  watchAccount?(changed: () => void): () => void;
+};
 
 async function signReviewed(w: Wallet, tx: Transaction) {
   const message = tx.serializeMessage();
@@ -178,20 +181,22 @@ export class Chain {
     if (action?.kind === "start") await this.allowStart();
     if (action && tracked) this.settlement.remember(action, sig, tx.lastValidBlockHeight!);
     const t0 = performance.now();
-    let last = t0;
+    let last = t0, delay = 120, resend = 1200;
     const submit = () => this.c.sendRawTransaction(raw, { skipPreflight: !walletApproval, maxRetries: 0 });
     // The RPC can lose a reply after accepting the bytes. Poll the locally
     // derived signature and only ever resubmit this exact signed message.
     await submit().catch(() => null);
     while (performance.now() - t0 < wait) {
-      await sleep(120);
-      const status = await this.c.getSignatureStatuses([sig]).then((r) => r.value[0], () => null);
+      await sleep(delay);
+      const status = await this.c.getSignatureStatuses([sig]).then((r) => r.value[0], () => undefined);
+      delay = Math.min(1000, Math.ceil(delay * (status === undefined ? 2 : 1.4)));
       if (status && (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized")) {
         if (action && tracked && status.err) this.settlement.clear(action.player, sig);
         return { err: status.err, slot: status.slot, ms: performance.now() - t0, sig };
       }
-      if (performance.now() - last > 1200) {
+      if (!status && performance.now() - last > resend && performance.now() - t0 < wait) {
         last = performance.now();
+        resend = Math.min(4800, resend * 2);
         await submit().catch(() => null);
       }
     }
@@ -575,6 +580,8 @@ export class Live implements Run {
 }
 
 type Injected = {
+  on?(name: string, listener: (account?: unknown) => void): void;
+  removeListener?(name: string, listener: (account?: unknown) => void): void;
   publicKey?: { toBytes?(): Uint8Array; toString(): string } | null;
   connect(): Promise<{ publicKey?: PublicKey } | void>;
   signTransaction(t: Transaction): Promise<Transaction>;
@@ -616,6 +623,29 @@ export async function connect(net: Net): Promise<Wallet> {
     publicKey,
     local: false,
     provider: candidate?.name === "backpack" ? "Backpack" : candidate?.name === "solana" ? "Browser wallet" : "X1 Wallet",
+    watchAccount(changed) {
+      let reported = false;
+      const warn = () => {
+        if (reported) return;
+        reported = true;
+        changed();
+      };
+      const account = (key?: unknown) => { if (String(key) !== publicKey.toBase58()) warn(); };
+      const check = () => { try { checkAccount(); } catch { warn(); } };
+      const events = p.on && p.removeListener;
+      if (events) {
+        try { p.on!("disconnect", warn); p.on!("accountChanged", account); } catch { /* Poll below. */ }
+      }
+      check();
+      const timer = setInterval(check, 1500);
+      return () => {
+        clearInterval(timer);
+        if (events) {
+          try { p.removeListener!("disconnect", warn); p.removeListener!("accountChanged", account); }
+          catch { /* Extension unloaded. */ }
+        }
+      };
+    },
     sign: (t) => {
       checkAccount();
       return p.signTransaction(t).then((signed) => {

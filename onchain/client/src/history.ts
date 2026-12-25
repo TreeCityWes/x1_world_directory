@@ -90,7 +90,7 @@ export async function recall(
             .getTransaction(batch[j].signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 })
             .catch(() => null);
         }
-        if (!t) throw Error("A transaction needed for this recording is unavailable.");
+        if (!t) throw Error("X1 history is incomplete. Replay could not be checked. Try again later.");
         const mine = instructions(t, p.id, run);
         if (!mine.length) continue;
         if (!inside && (t.slot !== e.slot || !mine.some((x) => x.op === 4))) continue;
