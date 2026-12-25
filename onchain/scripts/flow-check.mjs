@@ -4,6 +4,7 @@ import { chromium } from "playwright-core";
 import { createServer } from "vite";
 import { fileURLToPath } from "node:url";
 import { sampleValidatorFrames } from "./validator-browser.mjs";
+import { TESTNET } from "../client/src/testnet.ts";
 
 const suite = process.argv[2] ?? "offline";
 const srv = await createServer({
@@ -30,6 +31,14 @@ async function open(query = "", touch = false) {
   });
   page.setDefaultTimeout(software ? 45000 : 15000);
   page.on("pageerror", (e) => errors.push(e.message));
+  if (suite === "offline") {
+    // Simulate the configured network before the leaderboard exists.
+    await page.route(TESTNET.rpc + "/**", (route) => {
+      const { method, id } = route.request().postDataJSON();
+      const result = method === "getGenesisHash" ? TESTNET.genesis : { context: { slot: 1 }, value: [null, null] };
+      return route.fulfill({ json: { jsonrpc: "2.0", id, result } });
+    });
+  }
   if (suite === "local" || suite === "fast") await sampleValidatorFrames(page);
   if (suite === "fast")
     await page.route("http://127.0.0.1:8899/**", (route) =>
@@ -70,6 +79,7 @@ async function keyboard(p) {
 async function offline() {
   const p = await open("net=testnet");
   assert.equal(await p.locator("#live").count(), 0);
+  assert.match(await p.innerText("#menu"), /Testnet unavailable/);
   await p.click("#guide");
   await p.keyboard.press("Escape");
   await keyboard(p);
@@ -77,7 +87,7 @@ async function offline() {
   await p.getByRole("button", { name: "Leave practice" }).click();
   await mode(p, "menu");
   await p.close();
-  const phone = await open("net=testnet&wave=5", true);
+  const phone = await open("net=practice&wave=5", true);
   await phone.tap("#go");
   await hand(phone);
   for (const [width, height] of [

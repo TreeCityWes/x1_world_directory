@@ -56,7 +56,7 @@ export function MenuScreen() {
             href="/one-more-block"
             className="inline-flex min-h-11 items-center rounded-md px-2 font-mono text-xs text-cyan underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-cyan"
           >
-            Play One More Block · Free practice →
+            Play One More Block · X1 testnet →
           </a>
         </div>
         <CharacterSelect />

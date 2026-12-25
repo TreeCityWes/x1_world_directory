@@ -5,13 +5,68 @@ import { Keypair } from "@solana/web3.js";
 import { Protocol, packInputs } from "../client/src/chain.ts";
 import { Sim, PHASE, botInput, lungeLane, DASH_BIT } from "../client/src/sim.ts";
 import { read, verify, recall } from "../client/src/history.ts";
-import { Live } from "../client/src/net.ts";
+import { Chain, Live, connect } from "../client/src/net.ts";
+import { TESTNET } from "../client/src/testnet.ts";
 import { Input } from "../client/src/input.ts";
 
 const game = () => Sim.load(readFileSync(new URL("../client/public/omb.wasm", import.meta.url)));
 const player = Keypair.generate().publicKey;
 const p = new Protocol(Keypair.generate().publicKey);
 const id = player.toBase58();
+
+test("testnet checks the network, program and scoreboard before offering wallet play", async () => {
+  const chain = new Chain(TESTNET);
+  const data = Buffer.alloc(832);
+  data.write("OMBBRD01");
+  const program = { executable: true };
+  const board = { owner: chain.p.id, data };
+  chain.c.getMultipleAccountsInfo = async () => [program, board];
+  chain.c.getGenesisHash = async () => "wrong-cluster";
+  await assert.rejects(chain.board(), /Unexpected testnet/);
+  chain.c.getGenesisHash = async () => TESTNET.genesis;
+  assert.deepEqual(await chain.board(), { runs: 0, kills: 0, ticks: 0, top: [] });
+  program.executable = false;
+  assert.equal(await chain.board(), null);
+  program.executable = true;
+  board.owner = player;
+  await assert.rejects(chain.board(), /owner/);
+  board.owner = chain.p.id;
+  board.data.fill(0);
+  await assert.rejects(chain.board(), /Unrecognized/);
+});
+
+test("wallet connection supports an injected X1 wallet and rejects an account change", async () => {
+  let signed = 0;
+  const provider = {
+    connect: async () => ({ publicKey: player }),
+    signTransaction: async (tx) => { signed++; return tx; },
+  };
+  const previous = globalThis.window;
+  try {
+    globalThis.window = { x1Wallet: {}, x1wallet: { solana: provider } };
+    const wallet = await connect(TESTNET);
+    assert.equal(wallet.local, false);
+    assert(wallet.publicKey.equals(player));
+    await wallet.sign({});
+    provider.publicKey = Keypair.generate().publicKey;
+    assert.throws(() => wallet.sign({}), /account changed/);
+    assert.equal(signed, 1);
+  } finally {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  }
+});
+
+test("an underfunded testnet wallet is stopped before a signature is requested", async () => {
+  const chain = new Chain(TESTNET);
+  chain.pending = async () => null;
+  chain.c.getBalance = async () => 1e9;
+  chain.c.getLatestBlockhash = async () => ({ blockhash: id });
+  chain.c.getMinimumBalanceForRentExemption = async () => 16540480;
+  chain.c.getFeeForMessage = async () => ({ value: 1003000 });
+  const wallet = { publicKey: player, local: false, sign: () => assert.fail("wallet was asked to sign") };
+  await assert.rejects(Live.start(chain, wallet, await game(), () => {}), /at least 1\.018 test XNT/);
+});
 
 function recording(g) {
   const seed = Uint8Array.of(1, 0, 0, 0, 0, 0, 0, 0);

@@ -11,7 +11,8 @@ import {
   Transaction,
   type TransactionInstruction,
 } from "@solana/web3.js";
-import { Protocol, computeLimit, hashAt, SLACK, SLOT_HASHES, type Board, type Entry } from "./chain.ts";
+import { Protocol, computeLimit, hashAt, RUN_SIZE, SLACK, SLOT_HASHES, type Board, type Entry } from "./chain.ts";
+import { TESTNET } from "./testnet.ts";
 import type { Tape } from "./history.ts";
 import { PHASE, type Sim } from "./sim.ts";
 
@@ -127,7 +128,12 @@ export class Chain {
     this.p = new Protocol(new PublicKey(net.program));
   }
   async board(): Promise<Board | null> {
-    const a = await this.c.getAccountInfo(this.p.board);
+    const [genesis, [program, a]] = await Promise.all([
+      this.net.name === "testnet" ? this.c.getGenesisHash() : null,
+      this.c.getMultipleAccountsInfo([this.p.id, this.p.board]),
+    ]);
+    if (genesis !== null && genesis !== TESTNET.genesis) throw Error("Unexpected testnet network");
+    if (!program?.executable) return null;
     if (!a) return null;
     if (!a.owner.equals(this.p.id)) throw Error("Unexpected scoreboard owner");
     return Protocol.readBoard(a.data);
@@ -249,6 +255,17 @@ export class Live implements Run {
     const receipt = await ch.send(
       [computeLimit(100000), ...fund.instructions, ch.p.start(me, key.publicKey)],
       async (tx) => {
+        if (!w.local) {
+          const [balance, rent, fee] = await Promise.all([
+            c.getBalance(me),
+            c.getMinimumBalanceForRentExemption(RUN_SIZE),
+            c.getFeeForMessage(tx.compileMessage()),
+          ]);
+          if (fee.value === null) throw Error("Could not confirm the opening fee. Try again.");
+          const needed = FUEL + rent + fee.value;
+          if (balance < needed)
+            throw Error(`This run needs at least ${Math.ceil(needed / 1e6) / 1000} test XNT. Practice is free.`);
+        }
         tx.partialSign(key);
         return w.sign(tx);
       },
@@ -475,7 +492,7 @@ export class Live implements Run {
 
 type Injected = {
   publicKey?: { toBytes?(): Uint8Array; toString(): string } | null;
-  connect(): Promise<unknown>;
+  connect(): Promise<{ publicKey?: PublicKey } | void>;
   signTransaction(t: Transaction): Promise<Transaction>;
 };
 /** A wallet extension if there is one; on a local chain, a throwaway key. */
@@ -495,11 +512,22 @@ export async function connect(net: Net): Promise<Wallet> {
       },
     };
   }
-  const w = window as unknown as Record<string, Injected & Record<string, Injected>>,
-    p = (w.x1Wallet?.solana ?? w.x1Wallet ?? w.x1 ?? w.backpack?.solana ?? w.backpack ?? w.solana) as
-      | Injected
-      | undefined;
-  if (!p?.signTransaction) throw Error("No X1 wallet found. Install X1 Wallet or Backpack, then reload.");
-  await p.connect();
-  return { publicKey: new PublicKey(p.publicKey!.toString()), local: false, sign: (t) => p.signTransaction(t) };
+  const w = window as unknown as Record<string, Injected & { solana?: Injected }>;
+  const p = [w.x1Wallet, w.x1wallet, w.X1Wallet, w.x1, w.backpack, w.solana]
+    .flatMap((provider) => [provider?.solana, provider])
+    .find((provider) => typeof provider?.connect === "function" && typeof provider.signTransaction === "function");
+  if (!p) throw Error("No wallet found. Connect X1 Wallet or Backpack on X1 testnet, then reload.");
+  const connected = await p.connect();
+  const key = connected?.publicKey ?? p.publicKey;
+  if (!key) throw Error("Wallet did not return an account.");
+  const publicKey = new PublicKey(key.toString());
+  return {
+    publicKey,
+    local: false,
+    sign: (t) => {
+      if (p.publicKey && p.publicKey.toString() !== publicKey.toBase58())
+        throw Error("Wallet account changed. Reconnect to continue.");
+      return p.signTransaction(t);
+    },
+  };
 }

@@ -6,11 +6,24 @@ Cut through a pack to get your dash back. Every wave offers a choice between ban
 
 [Title screen](docs/menu.jpg) · [Upgrade draft](docs/cards.jpg) · [Phone combat](docs/phone.jpg)
 
-**[Play One More Block](https://x1-world-directory.vercel.app/one-more-block)** in free practice mode without a wallet. The on-chain mode has been exercised on a disposable Solana-compatible validator. Public X1 play and prizes are disabled. This program has not had an independent security audit.
+**[Play One More Block](https://www.x1.world/one-more-block)** on X1 testnet or choose **Practice** to play free without a wallet. Mainnet and prizes are disabled. This program has not had an independent security audit.
+
+## X1 testnet
+
+1. Use a test wallet with test XNT and [configure the X1 testnet RPC](https://docs.x1.xyz/build-on-x1/resources). Choose **X1 Testnet** on the game menu.
+2. Check the wallet address before approving the start. A run sets aside 1 test XNT for moves and requires additional test XNT for rent and the opening fee. Unused funds and rent return when the run closes. Network fees are spent.
+3. Bank after a wave or play until defeat. If you reload or lose the connection, use **Recover run** with the same wallet to settle or discard your unfinished run. A recorded score can be replayed from the leaderboard while the RPC retains the transaction history.
+
+The browser checks the network, executable program and leaderboard before enabling testnet play. If the service is unavailable, reload to retry or use [practice only](https://www.x1.world/one-more-block?net=practice).
+
+| Account | X1 testnet explorer |
+| --- | --- |
+| Program | [`GMnCM3nyYU5nNP6oPd5hZNAMi8ghp4RUhTbnVbbm6kfm`](https://explorer.testnet.x1.xyz/address/GMnCM3nyYU5nNP6oPd5hZNAMi8ghp4RUhTbnVbbm6kfm) |
+| Leaderboard | [`EDcY5CHH9eoAo3GZuWb3vfLZ3oepv82SrgwNGVUddTkm`](https://explorer.testnet.x1.xyz/address/EDcY5CHH9eoAo3GZuWb3vfLZ3oepv82SrgwNGVUddTkm) |
 
 The root `npm run build` builds the client into `public/one-more-block/` before Next.js builds the site. For a local preview at `/one-more-block`, run `npm run build:game` from the repository root before `npm run dev`. Use the separate Vite server below for game development.
 
-## Play
+## Local development
 
 Use Node 24. From the `onchain` directory, run
 

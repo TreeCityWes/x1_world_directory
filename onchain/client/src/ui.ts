@@ -173,20 +173,24 @@ export class UI {
   }
 
   menu(
-    o: { live: string | null; best: number; board: Board | null; me?: string; local: boolean },
+    o: { network: string; best: number; board: Board | null; me?: string },
     play: (live: boolean, recover?: boolean) => void,
     watch: (e: Entry) => void,
     touch: boolean,
   ) {
     this.showHud(false);
     const champ = o.board?.top[0];
+    const testnet = o.network === "testnet";
+    const note = o.board
+      ? testnet ? "Testnet only · 1 test XNT budget + rent and fees" : "Local validator · Test funds only"
+      : testnet ? "Testnet unavailable · Free practice" : "Free practice · No wallet needed";
     this.screen(`<div id="menu"><section class="intro">
       <div class="eyebrow"><svg aria-hidden="true" viewBox="0 0 48 48"><path fill="currentColor" d="M24 0L29 17L47 24L29 29L24 48L19 30L0 24L18 18Z"/><circle cx="24" cy="24" r="4.8" fill="#11162c"/></svg> X1 WORLD <i></i> SURVIVAL</div>
       <h1 class="dela"><span>One</span> <span>More</span> <span>Block</span></h1>
       <p>Each killing dash recharges your blade. Bank between waves or risk half your score.</p>
-      <div class="row"><button class="btn gold" id="go">Play${touch ? "" : " <kbd>Enter</kbd>"}</button>${o.live ? "" : '<button class="btn" id="live">Play on X1</button>'}
+      <div class="row"><button class="btn gold" id="go">${testnet ? "Practice" : "Play"}${touch ? "" : " <kbd>Enter</kbd>"}</button>${o.board ? `<button class="btn" id="live">${testnet ? "X1 Testnet" : "Play on X1"}</button>` : ""}
       <button id="guide" class="textbtn">How to play</button></div>
-      <div class="small">${o.best ? `Personal best <b>${fmt(o.best)}</b> · ` : ""}${o.live ? "Free practice · No wallet needed" : o.local ? "Local validator · Test funds only" : "1 XNT fee budget + refundable rent"}${o.live ? "" : ' · <button class="textbtn" id="recover">Recover run</button>'}</div>
+      <div class="small">${o.best ? `Personal best <b>${fmt(o.best)}</b> · ` : ""}${note}${o.board ? ' · <button class="textbtn" id="recover">Recover run</button>' : ""}</div>
       ${champ ? '<button class="btn boardToggle" id="scores">Leaderboard</button>' : ""}
       </section></div>`);
     if (champ && o.board) {
@@ -213,7 +217,7 @@ export class UI {
         "Got it",
       );
     $("#go").onclick = () => play(false);
-    if (!o.live) {
+    if (o.board) {
       $("#live").onclick = () => play(true);
       $("#recover").onclick = () => play(true, true);
     }

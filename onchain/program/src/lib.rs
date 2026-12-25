@@ -22,6 +22,24 @@ use pinocchio_system::instructions::{Allocate, Assign, CreateAccount, Transfer, 
 
 entrypoint!(process);
 
+// X1 testnet has the dedicated clock and rent syscalls but not sol_get_sysvar.
+// Preserve Pinocchio's ABI and use its typed syscall bindings.
+#[repr(transparent)]
+struct ClusterClock(Clock);
+impl Sysvar for ClusterClock {
+    pinocchio::impl_sysvar_get!(sol_get_clock_sysvar);
+}
+
+#[repr(transparent)]
+struct ClusterRent(Rent);
+impl Sysvar for ClusterRent {
+    pinocchio::impl_sysvar_get!(sol_get_rent_sysvar);
+}
+
+fn current_slot() -> Result<u64, ProgramError> {
+    Ok(ClusterClock::get()?.0.slot)
+}
+
 pub const RUN_MAGIC: u64 = u64::from_le_bytes(*b"OMBRUN01");
 pub const BOARD_MAGIC: u64 = u64::from_le_bytes(*b"OMBBRD01");
 pub const TOP: usize = 10;
@@ -122,7 +140,7 @@ fn process(program: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramRe
 /// Create a program address even if a stranger has already sent it lamports,
 /// which would make a plain `CreateAccount` fail for ever.
 fn create(payer: &AccountInfo, to: &AccountInfo, space: usize, owner: &Pubkey, seeds: &[Seed]) -> ProgramResult {
-    let rent = Rent::get()?.minimum_balance(space);
+    let rent = ClusterRent::get()?.0.minimum_balance(space);
     let sign = [Signer::from(seeds)];
     let have = to.lamports();
     if have == 0 {
@@ -193,7 +211,7 @@ fn start(program: &Pubkey, accounts: &[AccountInfo]) -> ProgramResult {
     r.session = *session.key();
     r.champion = b.top[0].player;
     r.game.init(&b.top[0].build);
-    r.target_slot = Clock::get()?.slot + 2;
+    r.target_slot = current_slot()? + 2;
     sol_log_data(&[&b.top[0].build, &b.top[0].player]);
     Ok(())
 }
@@ -280,7 +298,7 @@ fn pick(program: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResul
     // With both seeds in the log, anyone can rebuild and watch this run from
     // transaction history alone, long after the run account is closed.
     sol_log_data(&[&seed.to_le_bytes(), &fresh.to_le_bytes()]);
-    r.wave_slot = Clock::get()?.slot;
+    r.wave_slot = current_slot()?;
     Ok(())
 }
 
@@ -299,7 +317,7 @@ fn advance(program: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramRe
     if g.tick != first {
         return Err(E::WrongTick.into()); // a resend, or a chunk that overtook another
     }
-    let slot = Clock::get()?.slot;
+    let slot = current_slot()?;
     if slot.saturating_sub(r.wave_slot) > g.wave_tick as u64 / 11 + SLACK {
         g.phase = phase::DEAD; // the block moved on without you
         g.score /= 2;
@@ -365,7 +383,7 @@ fn finish(program: &Pubkey, accounts: &[AccountInfo]) -> ProgramResult {
                 wave: g.wave,
                 hearts: g.hearts,
                 build: g.ups,
-                slot: Clock::get()?.slot,
+                slot: current_slot()?,
                 pad: 0,
             };
         }

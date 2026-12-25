@@ -7,18 +7,24 @@ import { UI, fmt, short } from "./ui.ts";
 import { recall, verify } from "./history.ts";
 import { Chain, HandChanged, Live, Practice, Replay, connect, type Net, type Run, type Wallet } from "./net.ts";
 import type { Board, Entry } from "./chain.ts";
+import { TESTNET } from "./testnet.ts";
 
 /** `program` stays null until someone actually deploys there. */
 declare const __LOCAL_PROGRAM__: string | null;
 const NETS: Record<string, Net> = {
   local: { name: "local", rpc: "http://127.0.0.1:8899", program: __LOCAL_PROGRAM__, faucet: true },
-  testnet: { name: "testnet", rpc: "https://rpc.testnet.x1.xyz", program: null, faucet: false },
+  testnet: TESTNET,
+  practice: { name: "practice", rpc: "", program: null, faucet: false },
   mainnet: { name: "mainnet", rpc: "https://rpc.mainnet.x1.xyz", program: null, faucet: false },
 };
 const Q = new URLSearchParams(location.search);
 const localHost = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 const requested = Q.get("net") ?? (localHost ? "local" : "testnet");
-const net = requested === "mainnet" || (requested === "local" && localHost) ? NETS[requested] : NETS.testnet;
+const net = requested === "mainnet" || requested === "practice" || (requested === "local" && localHost)
+  ? NETS[requested] : NETS.testnet;
+const chain = net.program ? new Chain(net) : null;
+// Load the network state alongside the 3D assets. Practice also works without an RPC.
+const openingBoard = chain?.board().catch(() => null);
 /** ?bot plays by itself: used for soak tests and screenshots. */
 const bot = localHost && Q.has("bot") ? Number(Q.get("bot")) || 1 : 0;
 const bankAt = Number(Q.get("bank")) || 99;
@@ -39,10 +45,8 @@ await Promise.all([
 ]);
 let mode: "menu" | "draft" | "fight" | "wait" | "end" = "menu",
   run: Run | null = null,
-  chain: Chain | null = null,
   wallet: Wallet | null = null,
-  board: Board | null = null,
-  off: string | null = null;
+  board: Board | null = null;
 let acc = 0,
   speed = 1,
   wait = 0,
@@ -391,11 +395,11 @@ async function choose(r: Run, film: Replay | null, gained: number, flawless: boo
   }
 }
 async function openLive(recoverOnly: boolean) {
-  if (!net.program || off || (bot && !net.faucet)) throw Error("Live play unavailable");
+  if (!chain || !board || (bot && !net.faucet)) throw Error("Live play unavailable");
   void ui.veil("Entering the field", "Connecting");
-  wallet ??= await connect(net);
-  chain ??= new Chain(net);
+  if (!wallet?.local) wallet = await connect(net);
   await refresh();
+  if (!board) throw Error("Leaderboard unavailable. Try again later.");
   const prior = await chain.pending(wallet.publicKey);
   if (prior) {
     const ph = prior.game[41],
@@ -426,8 +430,8 @@ async function openLive(recoverOnly: boolean) {
   if (
     !wallet.local &&
     !(await ui.veil(
-      "Start on X1?",
-      "Set aside 1 XNT for network fees, plus the run’s rent and opening fee. The program returns the unused balance and rent when you finish. If interrupted, use Recover run.",
+      "Start on X1 testnet?",
+      `Use test XNT only. Wallet ${short(wallet.publicKey.toBase58())} sets aside 1 test XNT for moves, plus rent and the opening fee. Finish or recover the run to reclaim unused funds and rent. No prizes.`,
       "Approve in wallet",
       "Cancel",
     ))
@@ -603,7 +607,7 @@ async function play(live: boolean, watch?: Entry, recoverOnly = false) {
         ? "on the local validator"
         : Number.isFinite(r.stats.spent)
           ? `with ${r.stats.spent.toFixed(4)} XNT in session fees`
-          : "on X1";
+          : "on X1 testnet";
       const moves =
         r.stats.sent === r.stats.proven && g.killer !== 6
           ? `all ${fmt(r.stats.proven)} of your moves`
@@ -687,7 +691,7 @@ function menu() {
   view.reset(g);
   sfx.boss = false;
   ui.menu(
-    { local: net.faucet, live: off, best: best.get(), board, me: wallet?.publicKey.toBase58() },
+    { network: net.name, best: best.get(), board, me: wallet?.publicKey.toBase58() },
     (l, recover) => void play(l, undefined, recover),
     (e) => void play(false, e),
     input.touch,
@@ -727,16 +731,7 @@ document.addEventListener("visibilitychange", () => {
   else if (!document.hidden && paused && run?.live && Date.now() >= pauseDeadline) void resume();
 });
 
-if (!net.program) off = "Play on X1 opens once the program is deployed. Practice is the same game.";
-else
-  try {
-    chain = new Chain(net);
-    await refresh();
-    if (!board) off = `The scoreboard has not been created on ${net.name} yet. Practice is the same game.`;
-  } catch {
-    chain = null;
-    off = `Can't reach X1 (${net.name}) right now. Practice still works.`;
-  }
+board = (await openingBoard) ?? null;
 menu();
 view.cut();
 requestAnimationFrame(frame);
@@ -754,4 +749,4 @@ if (localHost)
       },
     },
   });
-if (bot) void play(Q.has("live") && net.faucet && !off);
+if (bot) void play(Q.has("live") && net.faucet && !!board);
