@@ -1,4 +1,5 @@
 /** All the DOM: menu, fight overlay, card draft, results. */
+import type { Audio } from "./audio.ts";
 import type { Board, Entry } from "./chain.ts";
 import { SESSION_BUDGET, xnt, type openingReview } from "./fees.ts";
 import { KIND, ST, type Sim } from "./sim.ts";
@@ -155,6 +156,42 @@ const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySele
 
 export class UI {
   private readonly root = $("#ui");
+  constructor(private readonly audio: Audio) {
+    this.root.addEventListener("click", (event) => {
+      const button = event.target instanceof Element && event.target.closest<HTMLButtonElement>("[data-sound]");
+      if (!button) return;
+      this.toggleSound();
+      // A pointer click must not turn the next Space dash into another mute.
+      if (event.detail && button.id === "mute") button.blur();
+    });
+  }
+  private soundButton(hud = false) {
+    return `<button type="button" ${hud ? 'id="mute"' : ""} data-sound aria-keyshortcuts="M"></button>`;
+  }
+  toggleSound() {
+    this.audio.mute(!this.audio.muted);
+    if (!this.audio.muted) this.audio.wake();
+    this.paintSound();
+  }
+  private paintSound() {
+    const off = this.audio.muted;
+    const speaker = icon(p("M8 24h10l14-12v40L18 40H8z", F) +
+      p(off ? "M42 23l17 18M59 23L42 41" : "M42 22c5 6 5 14 0 20M50 14c10 11 10 25 0 36"));
+    for (const b of this.root.querySelectorAll<HTMLButtonElement>("[data-sound]")) {
+      b.title = (off ? "Unmute" : "Mute") + " (M)";
+      b.setAttribute("aria-label", off ? "Unmute sound" : "Mute sound");
+      b.classList.toggle("silent", off);
+      b.innerHTML = speaker + `<span>${off ? "Sound off" : "Sound on"}</span>`;
+    }
+  }
+  private controls(touch: boolean) {
+    const rows = touch
+      ? [["Move", "Drag on the left"], ["Dash", "Swipe on the right"], ["Pick a card", "Tap a card"], ["Pause", "Tap Controls"]]
+      : [["Move", "WASD / Arrows"], ["Aim & dash", "Click"], ["Dash forward", "Space / J"],
+         ["Pick a card", "1 / 2 / 3"], ["Pause", "Esc / P"], ["Sound", "M"]];
+    return `<dl class="controls">${rows.map(([action, key]) =>
+      `<div><dt>${action}</dt><dd>${key}</dd></div>`).join("")}</dl>`;
+  }
   private last: Record<string, unknown> = {};
   private shown = 0;
   private hud = false;
@@ -168,6 +205,7 @@ export class UI {
     this.unveil();
     for (const id of ["menu", "draft", "end"]) document.getElementById(id)?.remove();
     this.root.insertAdjacentHTML("beforeend", html);
+    this.paintSound();
   }
   clear() {
     this.screen("");
@@ -193,7 +231,7 @@ export class UI {
       <h1 class="dela"><span>One</span> <span>More</span> <span>Block</span></h1>
       <p>Each killing dash recharges your blade. Bank between waves or risk half your score.</p>
       <div class="row"><button class="btn gold" id="go">${testnet || mainnet ? "Practice" : "Play"}${touch ? "" : " <kbd>Enter</kbd>"}</button>${o.board && !o.recoverOnly ? `<button class="btn" id="live">${testnet || mainnet ? "X1 " + network : "Play on X1"}</button>` : ""}
-      <button id="guide" class="textbtn">How to play</button></div>
+      <button id="guide" class="textbtn">Controls</button>${this.soundButton()}</div>
       <div class="small">${o.best ? `Personal best <b>${fmt(o.best)}</b> · ` : ""}${note}${o.board ? ' · <button class="textbtn" id="recover">Recover run</button>' : ""}${mainnet || testnet ? ` · <a class="textbtn" href="${import.meta.env.BASE_URL}recover.html?net=${o.network}">Recovery without graphics</a>` : ""}${mainnet ? ' · <a class="textbtn" href="?net=testnet">Testnet</a>' : ""}</div>
       ${champ ? '<button class="btn boardToggle" id="scores">Leaderboard</button>' : ""}
       </section></div>`);
@@ -213,12 +251,9 @@ export class UI {
     }
     $("#guide").onclick = () =>
       void this.veil(
-        "Your blade",
-        (touch
-          ? "Drag on the left to move. Swipe on the right to aim and dash."
-          : "Move with WASD or arrows. Click to dash toward the pointer, or press Space to dash in your direction.") +
-          " A killing dash refunds a charge. Finish an enemy during its wind-up for double points. Gold cards grant two levels. Every fifth wave brings a Shadow. Dodge its lunges and strike when it rests.",
-        "Got it",
+        "Controls",
+        "A killing dash restores a charge. Strike during its wind-up for double points. Gold cards grant two levels. Every fifth wave brings a Shadow.",
+        "Got it", undefined, false, touch,
       );
     $("#go").onclick = () => play(false);
     if (o.board) {
@@ -247,9 +282,10 @@ export class UI {
     this.root.insertAdjacentHTML(
       "afterbegin",
       `<div id="hud"><div id="hearts"></div><div id="thirst"></div><div id="wave"><b></b><div class="bar"><i></i></div></div><div id="score"><b class="num">0</b><span id="mult">×1</span><div class="bar"><i></i></div><span id="combo"></span></div>
-      <div id="icons"><button id="pause" aria-label="Pause">${icon(p("M20 10v44M44 10v44", 'stroke-width="9"'))}</button><button id="mute" aria-label="Sound">${icon(p("M8 24h10l14-12v40L18 40H8z", F) + p("M42 22c5 6 5 14 0 20M50 14c10 11 10 25 0 36"))}</button></div>
+      <div id="icons"><button id="pause" aria-label="Pause and show controls" title="Pause & controls (Esc / P)">${icon(p("M20 10v44M44 10v44", 'stroke-width="9"'))}<span>Controls</span></button>${this.soundButton(true)}</div>
       <div id="chain" class="${live ? "" : "hide"}"><i></i><span></span></div><div id="build"></div><div id="say"></div></div>`,
     );
+    this.paintSound();
   }
   tick(
     g: Sim,
@@ -439,7 +475,7 @@ export class UI {
               ? `Wave ${g.wave} survived`
               : `Wave ${g.wave} cleared`;
     this
-      .screen(`<div id="draft"><h2 aria-live="polite">${title}<small>${g.wave === 0 ? "Pick your first technique. Gold grants two levels." : `+${fmt(o.gained)} points · Pick a card for wave ${g.wave + 1}`}${o.balance ? `<span class="fuel">Fee budget · ${o.balance}</span>` : ""}</small></h2><div class="cards">${g.cards
+      .screen(`<div id="draft"><h2 aria-live="polite">${title}${this.soundButton()}<small>${g.wave === 0 ? "Pick your first technique. Gold grants two levels." : `+${fmt(o.gained)} points · Pick a card for wave ${g.wave + 1}`}${o.balance ? `<span class="fuel">Fee budget · ${o.balance}</span>` : ""}</small></h2><div class="cards">${g.cards
       .map((c, i) => {
         const id = c & 127,
           gold = c & 128,
@@ -508,7 +544,7 @@ export class UI {
       .screen(`<div id="end"><h2>${o.watch ? `${o.watch} ` : ""}${o.banked ? (o.watch ? "banked" : "Banked") : `${o.watch ? "fell" : "Fell"} in wave ${g.wave}`}</h2><div class="big num ${nb ? "best" : ""}">${fmt(g.score)}</div>
       <div class="facts"><div><b class="num">${fmt(g.kills)}</b><span>cut down</span></div><div><b class="num">${fmt(g.bestCombo)}</b><span>longest combo</span></div><div><b class="num">${Math.floor(g.tick / 1800)}:${String(Math.floor(g.tick / 30) % 60).padStart(2, "0")}</b><span>alive</span></div></div>
       <div class="why">${why}</div><div class="proof" id="proof" role="status">${nb && o.prev ? `Your best yet, by ${fmt(-gap)}.` : nb ? "Your first score to beat." : gap > 0 && !o.watch ? `${fmt(gap)} short of your best.` : ""}</div>
-      <div class="row" style="justify-content:center"><button class="btn gold" id="again">${o.watch ? "Beat it" : "One more"}</button><button class="btn" id="home">Menu</button></div></div>`);
+      <div class="row" style="justify-content:center"><button class="btn gold" id="again">${o.watch ? "Beat it" : "One more"}</button><button class="btn" id="home">Menu</button>${this.soundButton()}</div></div>`);
     $("#again").onclick = again;
     $("#home").onclick = menu;
   }
@@ -522,6 +558,7 @@ export class UI {
     button?: string,
     other?: string,
     escapePrimary = false,
+    controlsForTouch?: boolean,
   ): Promise<boolean> {
     this.unveil();
     const dialog = document.createElement("dialog");
@@ -546,10 +583,17 @@ export class UI {
       body.before(owner, total, list);
       body.textContent = text.note;
     }
+    if (controlsForTouch !== undefined) {
+      dialog.classList.add("with-controls");
+      body.insertAdjacentHTML("afterend", this.controls(controlsForTouch));
+      dialog.querySelector("h2")!.insertAdjacentHTML("afterend", this.soundButton());
+    }
     this.root.append(dialog);
+    this.paintSound();
     return new Promise((resolve) => {
       const add = (label: string, answer: boolean) => {
         const b = document.createElement("button");
+        if (answer) b.autofocus = true;
         b.className = answer ? "btn gold" : "btn";
         b.textContent = label;
         b.onclick = () => dialog.close(answer ? "yes" : "no");

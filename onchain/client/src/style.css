@@ -1518,3 +1518,63 @@ body:not(.drawn) #wave {
     gap: 7px;
   }
 }
+
+
+/* Shared audio state on the menu, draft, HUD, pause sheet and results. */
+[data-sound], #icons button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid #90c7ff50;
+  border-radius: 10px;
+  background: #09152de6;
+  color: #ddf5ff;
+  font: 700 14px/1 Chakra, sans-serif;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+[data-sound] svg, #icons svg { width: 21px; height: 21px; }
+[data-sound]:hover, #icons button:hover { border-color: var(--cyan); }
+[data-sound].silent, #icons .silent { color: var(--gold); border-color: #ffd26980; }
+#icons button {
+  flex-direction: column;
+  width: 64px;
+  height: 52px;
+  gap: 3px;
+  font-size: 11px;
+  padding: 0;
+}
+#draft [data-sound], #end [data-sound] { width: 44px; padding: 0; }
+#draft [data-sound] { margin-left: 10px; }
+#draft [data-sound] span, #end [data-sound] span { display: none; }
+#veil.with-controls { padding: clamp(16px, 3vw, 28px); }
+#veil.with-controls h2 { display: inline-block; vertical-align: middle; margin: 0 16px 0 0; }
+#veil.with-controls p { font-size: 15px; margin-top: 12px; }
+.controls {
+  margin: 16px 0 0;
+  padding: 5px 14px;
+  background: #040e2380;
+  border-radius: 10px;
+  font: 600 15px/1.3 Chakra, sans-serif;
+}
+.controls div { display: flex; justify-content: space-between; padding: 7px 0; gap: 8px; }
+.controls div + div { border-top: 1px solid #87ceff26; }
+.controls dd { margin: 0; color: var(--cyan); }
+#veil.with-controls .row { margin-top: 14px; }
+@media (max-width: 760px), (max-height: 540px) {
+  #menu [data-sound] { width: 44px; padding: 0; }
+  #menu [data-sound] span { display: none; }
+  #icons { right: max(8px, env(safe-area-inset-right)); top: 108px; }
+  #icons button { width: 56px; height: 46px; font-size: 10px; }
+  .controls { margin-top: 8px; font-size: 14px; }
+  .controls div { padding: 4px 0; }
+  #veil.with-controls p { font-size: 14px; margin-top: 6px; }
+}
+@media (max-height: 440px) {
+  #veil.with-controls { width: min(620px, 96vw); padding: 10px 16px; }
+  .controls { display: grid; grid-template-columns: 1fr 1fr; column-gap: 20px; }
+  #veil.with-controls .row { margin-top: 8px; }
+}

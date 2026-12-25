@@ -69,6 +69,11 @@ async function keyboard(p) {
   await p.keyboard.press("Space");
   await p.waitForSelector("#veil[open]");
   assert.deepEqual(await idle(), before);
+  assert.match(await p.innerText("#veil .controls"), /Space/);
+  await p.click("#veil [data-sound]");
+  assert(await p.evaluate(() => window.omb.sfx.muted));
+  await p.keyboard.press("m");
+  assert.equal(await p.evaluate(() => window.omb.sfx.muted), false);
   await p.keyboard.press("Escape");
   await p.waitForSelector("#veil", { state: "detached" });
   await p.keyboard.down("w");
@@ -80,7 +85,14 @@ async function offline() {
   const p = await open("net=testnet");
   assert.equal(await p.locator("#live").count(), 0);
   assert.match(await p.innerText("#menu"), /Testnet unavailable/);
+  await p.click("#menu [data-sound]");
+  assert(await p.evaluate(() => window.omb.sfx.muted));
+  await p.reload();
+  await p.waitForSelector("#menu [data-sound].silent");
+  await p.keyboard.press("m");
+  assert.equal(await p.evaluate(() => window.omb.sfx.muted), false);
   await p.click("#guide");
+  assert.match(await p.innerText("#veil .controls"), /WASD/);
   await p.keyboard.press("Escape");
   await keyboard(p);
   await p.keyboard.press("Escape");
@@ -88,8 +100,15 @@ async function offline() {
   await mode(p, "menu");
   await p.close();
   const phone = await open("net=practice&wave=5", true);
+  await phone.tap("#guide");
+  assert.match(await phone.innerText("#veil .controls"), /Swipe/);
+  assert.match(await phone.innerText("#veil .controls"), /Tap Controls/);
+  await phone.tap("#veil .btn");
   await phone.tap("#go");
   await hand(phone);
+  await phone.tap("#draft [data-sound]");
+  assert(await phone.evaluate(() => window.omb.sfx.muted));
+  assert.equal(await phone.locator(".card").count(), 3);
   for (const [width, height] of [
     [320, 568],
     [667, 375],

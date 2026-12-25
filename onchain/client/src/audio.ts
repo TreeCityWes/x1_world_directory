@@ -6,7 +6,10 @@ export class Audio {
   private c: AudioContext | null = null; private out!: GainNode; private mus!: GainNode; private sfx!: GainNode; private noise!: AudioBuffer; private string!: AudioBuffer; private verb!: ConvolverNode;
   private next = 0; private beat = 0; private timer = 0; private lastKill = 0; private ladder = 0;
   /** 0 quiet, 4 everything. */
-  level = 0; boss = false; muted = localStorage.getItem("omb.mute") === "1";
+  level = 0; boss = false; muted = false;
+  constructor() {
+    try { this.muted = localStorage.getItem("omb.mute") === "1"; } catch { /* session only */ }
+  }
   /** Browsers only allow sound after a gesture. */
   wake() {
     if (this.c) { void this.c.resume(); return; }
@@ -18,7 +21,11 @@ export class Audio {
     const ir = c.createBuffer(2, sr * 1.8, sr); for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length) ** 3.2; } this.verb = c.createConvolver(); this.verb.buffer = ir; const vg = c.createGain(); vg.gain.value = 0.22; this.verb.connect(vg).connect(this.out);
     this.next = c.currentTime + 0.1; this.timer = window.setInterval(() => this.pump(), 40);
   }
-  mute(v: boolean) { this.muted = v; localStorage.setItem("omb.mute", v ? "1" : "0"); if (this.c) this.out.gain.setTargetAtTime(v ? 0 : 0.85, this.c.currentTime, 0.03); }
+  mute(v: boolean) {
+    this.muted = v;
+    if (this.c) this.out.gain.setTargetAtTime(v ? 0 : 0.85, this.c.currentTime, 0.03);
+    try { localStorage.setItem("omb.mute", v ? "1" : "0"); } catch { /* session only */ }
+  }
   /** Muffle the band while time is slow or a menu is up. */
   private env(v: number, t: number, a: number, d: number, dest: AudioNode) { const g = this.c!.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(Math.max(0.0002, v), t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + d); g.connect(dest); return g; }
   private tone(type: OscillatorType, f0: number, f1: number, v: number, d: number, t = this.c!.currentTime, dest: AudioNode = this.sfx, a = 0.002) { const o = this.c!.createOscillator(); o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + d); const g = this.env(v, t, a, d, dest); o.connect(g); o.start(t); o.stop(t + d + a + 0.05); return g; }

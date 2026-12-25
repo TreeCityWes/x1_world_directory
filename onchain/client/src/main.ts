@@ -30,8 +30,8 @@ const TICK = 1 / 30,
   SLOW_LIMIT = 7;
 
 const canvas = document.getElementById("c") as HTMLCanvasElement,
-  ui = new UI(),
   sfx = new Audio(),
+  ui = new UI(sfx),
   view = new View(canvas);
 const assets = import.meta.env.BASE_URL;
 const rules = await (await fetch(assets + "omb.wasm")).arrayBuffer();
@@ -306,6 +306,7 @@ function pause(suspended = false) {
       "Continue",
       run instanceof Replay ? "Leave replay" : run instanceof Practice ? "Leave practice" : undefined,
       true,
+      input.touch,
     )
     .then((ok) => {
       if (!paused || resuming || current !== run) return;
@@ -489,7 +490,11 @@ async function play(live: boolean, watch?: Entry, recoverOnly = false) {
       );
     counters = 0;
     speed = 1;
-    wire();
+    const pauseButton = document.getElementById("pause")!;
+    pauseButton.onclick = (event) => {
+      if (event.detail) pauseButton.blur();
+      pause();
+    };
     Object.assign(seen, { move: 0, dash: 0, kill: 0 });
     let before = 0,
       flawless = false;
@@ -695,29 +700,17 @@ function menu() {
     input.touch,
   );
 }
-function wire() {
-  const m = document.getElementById("mute")!;
-  const paint = () => {
-    m.style.opacity = sfx.muted ? "0.45" : "1";
-  };
-  m.onclick = () => {
-    sfx.mute(!sfx.muted);
-    paint();
-  };
-  paint();
-  document.getElementById("pause")!.onclick = () => pause();
-}
 input.onDash = () => {
   if (g.charges === 0 && !g.dashT) sfx.empty();
 };
 input.onKey = (k) => {
+  if (k === "KeyM") { ui.toggleSound(); return; }
   sfx.wake();
   if (k === "Escape" || k === "KeyP") {
     if (paused) {
       if (k === "KeyP") void resume();
     } else pause();
   }
-  if (k === "KeyM") document.getElementById("mute")?.click();
   if (k === "Enter" && !busy && (document.activeElement === document.body || !document.activeElement)) {
     if (mode === "menu") void play(false);
     else if (mode === "end") document.getElementById("again")?.click();

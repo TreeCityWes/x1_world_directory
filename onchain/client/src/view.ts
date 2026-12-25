@@ -60,7 +60,7 @@ export class View {
   shot: Shot = "menu";
   slowmo = 0;
   calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  /** Direction the player is aiming, for camera lead and the aim marker. */
+  /** Direction the player is aiming, for camera lead. */
   aim: { x: number; z: number } | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -603,24 +603,6 @@ export class View {
         0.22,
         max,
       );
-      if (this.aim) {
-        const a = Math.atan2(this.aim.z, this.aim.x),
-          L = (5 + g.ups[1]) * 1.125,
-          on = full > 0 ? 1 : 0.35;
-        this.flats.show(
-          4,
-          x + Math.cos(a) * (0.9 + L / 2),
-          z + Math.sin(a) * (0.9 + L / 2),
-          a,
-          L / 2,
-          0.16,
-          1,
-          0.16 * on,
-          0.5 * on,
-          0.85 * on,
-          0.3,
-        );
-      }
     }
 
     // crowd
