@@ -5,12 +5,13 @@
   "scripts": {
     "dev": "next dev",
     "build": "npm run build:game && next build",
-    "build:game": "npm --prefix onchain ci --include=dev --no-audit --no-fund && npm --prefix onchain run build -- --base=/one-more-block/ --outDir=../../public/one-more-block",
+    "build:game": "npm --prefix onchain ci --ignore-scripts --include=dev --no-audit --no-fund && npm --prefix onchain run build -- --base=/one-more-block/ --outDir=../../public/one-more-block",
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "test:release": "node onchain/scripts/production-check.mjs"
   },
   "dependencies": {
     "@noble/curves": "^2.2.0",
@@ -21,9 +22,9 @@
     "@scure/base": "^2.2.0",
     "@solana/web3.js": "^1.98.4",
     "framer-motion": "^12.42.2",
-    "next": "16.2.10",
-    "react": "19.2.4",
-    "react-dom": "19.2.4",
+    "next": "16.5.3",
+    "react": "19.2.9",
+    "react-dom": "19.2.9",
     "three": "^0.185.1",
     "zustand": "^5.0.14"
   },
@@ -36,11 +37,18 @@
     "@types/react-dom": "^19",
     "@types/three": "^0.185.0",
     "eslint": "^9",
-    "eslint-config-next": "16.2.10",
+    "eslint-config-next": "16.5.3",
     "pg": "^8.22.0",
     "playwright-core": "^1.61.1",
     "tailwindcss": "^4",
     "typescript": "^5",
     "vitest": "^4.1.9"
+  },
+  "engines": {
+    "node": "24.x"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.1",
+    "jayson": "5.1.0"
   }
 }

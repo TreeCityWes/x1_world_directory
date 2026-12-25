@@ -10,6 +10,7 @@ import {
   PublicKey,
 } from "@solana/web3.js";
 import { program, isLocal } from "./config.mjs";
+import { SESSION_BUDGET } from "../client/src/fees.ts";
 import { Protocol, computeLimit, SLOT_HASHES, hashAt } from "../client/src/chain.ts";
 import { Sim, PHASE, botInput } from "../client/src/sim.ts";
 import fs from "node:fs";
@@ -50,7 +51,7 @@ for (const action of ["abandon", "session", "wallet", "interrupted"]) {
         fromPubkey: owner,
         noncePubkey: session,
         authorizedPubkey: run,
-        lamports: LAMPORTS_PER_SOL,
+        lamports: SESSION_BUDGET,
       }),
       p.start(owner, session),
     ],
@@ -86,6 +87,10 @@ for (const action of ["abandon", "session", "wallet", "interrupted"]) {
     }
     const payer = action === "session" ? key : me;
     const bank = g.phase === PHASE.DRAFT ? [p.pick(owner, payer.publicKey, 3, (await account()).targetSlot)] : [];
+    if (bank.length) {
+      const stale = await c.simulateTransaction(new Transaction().add(p.abandon(owner, session)), [me]);
+      assert(stale.value.err, "a delayed discard must preserve a bankable score");
+    }
     if (action === "interrupted") {
       if (bank.length) await tx(bank, [me]);
       const terminal = await account();

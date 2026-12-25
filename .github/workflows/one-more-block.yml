@@ -2,9 +2,9 @@ name: One More Block
 
 on:
   pull_request:
-    paths: ['onchain/**', '.github/workflows/one-more-block.yml']
+    paths: ['onchain/**', 'package*.json', 'next.config.ts', '.github/workflows/ci.yml', '.github/workflows/one-more-block.yml']
   push:
-    paths: ['onchain/**', '.github/workflows/one-more-block.yml']
+    paths: ['onchain/**', 'package*.json', 'next.config.ts', '.github/workflows/ci.yml', '.github/workflows/one-more-block.yml']
 
 permissions:
   contents: read
@@ -18,16 +18,18 @@ jobs:
         working-directory: onchain
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: onchain/package-lock.json
       - name: Install locked browser dependencies
         run: |
-          npm ci
-          npm audit --audit-level=high
+          npm ci --ignore-scripts
+          npm audit --audit-level=moderate
       - name: Build and compare the rules
         run: |
           rustup toolchain install 1.95.0 --profile minimal --target wasm32-unknown-unknown
@@ -50,6 +52,7 @@ jobs:
           export PATH="$RUNNER_TEMP/solana-release/bin:$PATH"
           echo "$RUNNER_TEMP/solana-release/bin" >> "$GITHUB_PATH"
           bash scripts/build.sh program
+          npm run mainnet:artifact
           git diff --exit-code -- Cargo.lock
       - name: Check authorization, settlement, recovery and replay
         run: |

@@ -12,7 +12,10 @@ import {
   type TransactionInstruction,
 } from "@solana/web3.js";
 import { Protocol, computeLimit, hashAt, RUN_SIZE, SLACK, SLOT_HASHES, type Board, type Entry } from "./chain.ts";
-import { TESTNET } from "./testnet.ts";
+import bs58 from "bs58";
+import { checkStartPermission, type Net, verifiedBoard } from "./release.ts";
+import { Settlement, UNCERTAIN, confirmedFees, type Action } from "./settlement.ts";
+import { SESSION_BUDGET, WAVE_BUDGET, WALLET_FEE_LIMIT, quoteRun, xnt, type Quote } from "./fees.ts";
 import type { Tape } from "./history.ts";
 import { PHASE, type Sim } from "./sim.ts";
 
@@ -110,16 +113,25 @@ export class Replay implements Run {
   async finish() {}
 }
 
-export type Wallet = { publicKey: PublicKey; sign(tx: Transaction): Promise<Transaction>; local: boolean };
-export type Net = { name: string; rpc: string; program: string | null; faucet: boolean };
+export type Wallet = { publicKey: PublicKey; sign(tx: Transaction): Promise<Transaction>; local: boolean; provider: string };
+
+async function signReviewed(w: Wallet, tx: Transaction) {
+  const message = tx.serializeMessage();
+  const signed = await w.sign(tx);
+  const result = Transaction.from(signed.serialize({ requireAllSignatures: false, verifySignatures: false }));
+  if (!message.equals(result.serializeMessage())) throw Error("The wallet changed the transaction. Reconnect to retry.");
+  return result;
+}
 
 export class Chain {
   readonly c: Connection;
   readonly p: Protocol;
   readonly net: Net;
+  readonly settlement: Settlement;
   constructor(net: Net) {
     if (!net.program) throw Error("Not deployed");
     this.net = net;
+    this.settlement = new Settlement(("genesis" in net ? net.genesis : net.name) + "." + net.program);
     this.c = new Connection(net.rpc, {
       commitment: "confirmed",
       disableRetryOnRateLimit: true,
@@ -127,42 +139,55 @@ export class Chain {
     });
     this.p = new Protocol(new PublicKey(net.program));
   }
-  async board(): Promise<Board | null> {
-    const [genesis, [program, a]] = await Promise.all([
-      this.net.name === "testnet" ? this.c.getGenesisHash() : null,
-      this.c.getMultipleAccountsInfo([this.p.id, this.p.board]),
-    ]);
-    if (genesis !== null && genesis !== TESTNET.genesis) throw Error("Unexpected testnet network");
+  async board(allowMissing = false): Promise<Board | null> {
+    if (this.net.name === "mainnet" || this.net.name === "testnet")
+      return verifiedBoard(this.c, this.net, allowMissing, "confirmed");
+    const [program, a] = await this.c.getMultipleAccountsInfo([this.p.id, this.p.board]);
     if (!program?.executable) return null;
     if (!a) return null;
     if (!a.owner.equals(this.p.id)) throw Error("Unexpected scoreboard owner");
     return Protocol.readBoard(a.data);
   }
-  async pending(player: PublicKey) {
-    const a = await this.c.getAccountInfo(this.p.run(player));
+  async pending(player: PublicKey, minContextSlot?: number) {
+    const a = await this.c.getAccountInfo(this.p.run(player), { minContextSlot });
     if (!a || (a.owner.equals(SystemProgram.programId) && a.data.length === 0)) return null;
     if (!a.owner.equals(this.p.id)) throw Error("Unexpected run owner");
     const run = Protocol.readRun(a.data);
     if (!run.player.equals(player)) throw Error("Wrong player");
-    return run;
+    return { ...run, rent: a.lamports };
+  }
+  reviewRun(player: PublicKey) {
+    return this.settlement.reconcile(this.c, player, (slot) => this.pending(player, slot));
+  }
+  async allowStart() {
+    if (this.net.name === "mainnet") await checkStartPermission(this.net);
   }
   async send(
     ixs: TransactionInstruction[],
     sign: Wallet["sign"] | ((t: Transaction) => Transaction),
     payer: PublicKey,
     wait = 10000,
+    walletApproval = false,
+    action?: Action,
   ) {
-    const { blockhash } = await this.c.getLatestBlockhash();
-    const tx = new Transaction({ feePayer: payer, recentBlockhash: blockhash }).add(...ixs);
-    const raw = (await sign(tx)).serialize();
+    const tx = new Transaction({ feePayer: payer, ...await this.c.getLatestBlockhash() }).add(...ixs);
+    const signed = await sign(tx);
+    const raw = signed.serialize();
+    const sig = bs58.encode(signed.signature!);
+    const tracked = action && !this.net.faucet;
+    if (action?.kind === "start") await this.allowStart();
+    if (action && tracked) this.settlement.remember(action, sig, tx.lastValidBlockHeight!);
     const t0 = performance.now();
     let last = t0;
-    const submit = () => this.c.sendRawTransaction(raw, { skipPreflight: true, maxRetries: 0 });
-    const sig = await submit();
+    const submit = () => this.c.sendRawTransaction(raw, { skipPreflight: !walletApproval, maxRetries: 0 });
+    // The RPC can lose a reply after accepting the bytes. Poll the locally
+    // derived signature and only ever resubmit this exact signed message.
+    await submit().catch(() => null);
     while (performance.now() - t0 < wait) {
       await sleep(120);
-      const status = (await this.c.getSignatureStatuses([sig])).value[0];
+      const status = await this.c.getSignatureStatuses([sig]).then((r) => r.value[0], () => null);
       if (status && (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized")) {
+        if (action && tracked && status.err) this.settlement.clear(action.player, sig);
         return { err: status.err, slot: status.slot, ms: performance.now() - t0, sig };
       }
       if (performance.now() - last > 1200) {
@@ -170,15 +195,13 @@ export class Chain {
         await submit().catch(() => null);
       }
     }
+    if (tracked) throw Error(UNCERTAIN);
     return null;
   }
 }
 
-const FUEL = LAMPORTS_PER_SOL;
 const CHUNK = 40,
   MAX_CHUNK = 150;
-// Allow a full 1,350 tick wave at peak crowd size plus bank, finish and retry headroom.
-const WAVE_BUDGET = 0.3 * FUEL;
 export class HandChanged extends Error {}
 type Pending = NonNullable<Awaited<ReturnType<Chain["pending"]>>>;
 
@@ -194,7 +217,7 @@ export class Live implements Run {
   private pumping: Promise<void> | null = null;
   private flush = false;
   private terminal = false;
-  private fuel = 0;
+  private openingSignature = "";
   private generation = 0;
   private available = 0;
   private constructor(
@@ -209,39 +232,76 @@ export class Live implements Run {
     return this.available < WAVE_BUDGET;
   }
   get balance() {
-    return (this.available / FUEL).toFixed(3);
+    return (this.available / LAMPORTS_PER_SOL).toFixed(3);
   }
 
   /** No browser secret is required to finish a previous run or reclaim funds. */
-  static async recover(ch: Chain, w: Wallet, prior: Pending) {
+  static async recover(ch: Chain, w: Wallet, prior: Pending, approve?: (fee: number, remaining: number) => Promise<boolean>) {
     const me = w.publicKey,
       session = prior.funded ? prior.session : undefined;
     const phase = prior.game[41],
       bank = phase === PHASE.DRAFT && prior.game[40] > 0;
     const finish = bank || phase === PHASE.BANKED || phase === PHASE.DEAD;
+    const validate = async (remaining: number) => {
+      const [board, current, balance] = await Promise.all([
+        ch.board(!finish), ch.pending(me), session ? ch.c.getBalance(session) : 0,
+      ]);
+      if ((finish && !board) || !current?.session.equals(prior.session) || current.funded !== prior.funded ||
+          current.rent !== prior.rent || current.targetSlot !== prior.targetSlot || remaining !== balance ||
+          current.game.some((byte, i) => byte !== prior.game[i]))
+        throw Error("This run changed. Reconnect to review it again.");
+    };
     const ixs = [computeLimit(60000)];
     if (bank) ixs.push(ch.p.pick(me, me, 3, prior.targetSlot));
     ixs.push(finish ? ch.p.finish(me, me, session) : ch.p.abandon(me, session));
-    const receipt = await ch.send(ixs, w.sign, me);
-    if (!receipt || receipt.err || (await ch.pending(me)) || (session && (await ch.c.getBalance(session)))) {
+    const receipt = await ch.send(ixs, async (tx) => {
+      if (!w.local) {
+        const quote = async () => {
+          const [{ value: fee }, funds, minimum] = await Promise.all([
+            ch.c.getFeeForMessage(tx.compileMessage()), ch.c.getBalance(me), ch.c.getMinimumBalanceForRentExemption(0),
+          ]);
+          if (!fee || !Number.isSafeInteger(fee) || fee < 0 || fee > WALLET_FEE_LIMIT ||
+              !Number.isSafeInteger(minimum) || minimum <= 0 || !Number.isSafeInteger(funds))
+            throw Error("Cannot confirm a recovery fee within the limit. Try again later.");
+          if (funds < minimum + fee)
+            throw Error(`Recovery needs ${xnt(minimum + fee - funds)} more ${currency(ch.net)} in this wallet for fees and rent.`);
+          return fee;
+        };
+        const [fee, remaining] = await Promise.all([quote(), session ? ch.c.getBalance(session) : 0]);
+        if (!approve || !await approve(fee, remaining)) throw new DOMException("Cancelled", "AbortError");
+        const [latest] = await Promise.all([ch.c.getLatestBlockhash(), validate(remaining)]);
+        tx.recentBlockhash = latest.blockhash;
+        tx.lastValidBlockHeight = latest.lastValidBlockHeight;
+        if (await quote() !== fee)
+          throw Error("Recovery fee changed. Review the run again.");
+        const signed = await signReviewed(w, tx);
+        await validate(remaining);
+        return signed;
+      }
+      return signReviewed(w, tx);
+    }, me, 30000, !w.local, { kind: "close", player: me, session: prior.session });
+    if (!receipt || receipt.err || (await ch.pending(me, receipt.slot))) {
       throw Error("Recovery unconfirmed. Reconnect to check the run before playing again.");
     }
+    ch.settlement.clear(me, receipt.sig);
     return finish;
   }
 
-  static async start(ch: Chain, w: Wallet, g: Sim, say: (s: string) => void) {
+  static async start(ch: Chain, w: Wallet, g: Sim, say: (s: string) => void, approve?: (quote: Quote) => Promise<boolean>) {
+    if (ch.net.name === "mainnet" && (ch.net.mode !== "live" || w.local))
+      throw Error("New mainnet runs are paused. Recover an existing run or play Practice.");
     const c = ch.c,
       me = w.publicKey;
-    if (await ch.pending(me)) throw Error("Recover the previous run first.");
-    if (ch.net.faucet && w.local && (await c.getBalance(me)) < 2 * FUEL) {
+    if (await ch.reviewRun(me)) throw Error("Recover the previous run first.");
+    if (ch.net.faucet && w.local && (await c.getBalance(me)) < 2 * LAMPORTS_PER_SOL) {
       say("Filling your test wallet");
-      const sig = await c.requestAirdrop(me, 5 * FUEL);
-      for (let i = 0; i < 50 && (await c.getBalance(me)) < 2 * FUEL; i++) {
+      const sig = await c.requestAirdrop(me, 5 * LAMPORTS_PER_SOL);
+      for (let i = 0; i < 50 && (await c.getBalance(me)) < 2 * LAMPORTS_PER_SOL; i++) {
         if ((await c.getSignatureStatuses([sig])).value[0]?.err) throw Error("Local faucet failed");
         await sleep(180);
       }
     }
-    say(w.local ? "Opening your local run" : "Approve the run in your wallet");
+    say(w.local ? "Opening your local run" : "Checking fees and refundable deposits");
     const key = Keypair.generate(),
       r = new Live(ch, w, g, key);
     // A nonce account may pay transaction fees. Its withdrawal authority is the
@@ -250,44 +310,67 @@ export class Live implements Run {
       fromPubkey: me,
       noncePubkey: key.publicKey,
       authorizedPubkey: r.run,
-      lamports: FUEL,
+      lamports: SESSION_BUDGET,
     });
     const receipt = await ch.send(
       [computeLimit(100000), ...fund.instructions, ch.p.start(me, key.publicKey)],
       async (tx) => {
         if (!w.local) {
-          const [balance, rent, fee] = await Promise.all([
+          const [balance, rent, nonceRent, walletRent, fee] = await Promise.all([
             c.getBalance(me),
             c.getMinimumBalanceForRentExemption(RUN_SIZE),
+            c.getMinimumBalanceForRentExemption(80),
+            c.getMinimumBalanceForRentExemption(0),
             c.getFeeForMessage(tx.compileMessage()),
           ]);
-          if (fee.value === null) throw Error("Could not confirm the opening fee. Try again.");
-          const needed = FUEL + rent + fee.value;
-          if (balance < needed)
-            throw Error(`This run needs at least ${Math.ceil(needed / 1e6) / 1000} test XNT. Practice is free.`);
+          const quote = quoteRun(fee.value, rent, nonceRent, walletRent);
+          const needed = quote.total + quote.reserve;
+          if (!Number.isSafeInteger(balance) || balance < needed)
+            throw Error(`Keep at least ${xnt(needed)} ${ch.net.name === "mainnet" ? "XNT" : "test XNT"} available including recovery. Practice is free.`);
+          if (!approve || !await approve(quote)) throw new DOMException("Cancelled", "AbortError");
+          if (!await ch.board()) throw Error("Leaderboard unavailable. Try again later.");
+          // The review dialog can outlive the first blockhash. Requote with a fresh one.
+          const latest = await c.getLatestBlockhash();
+          tx.recentBlockhash = latest.blockhash;
+          tx.lastValidBlockHeight = latest.lastValidBlockHeight;
+          const [currentFee, currentBalance, currentRent, currentNonce, currentMinimum] = await Promise.all([
+            c.getFeeForMessage(tx.compileMessage()), c.getBalance(me), c.getMinimumBalanceForRentExemption(RUN_SIZE),
+            c.getMinimumBalanceForRentExemption(80), c.getMinimumBalanceForRentExemption(0),
+          ]);
+          if (currentFee.value !== quote.fee || !Number.isSafeInteger(currentBalance) || currentBalance < needed ||
+              currentRent !== rent || currentNonce !== nonceRent || currentMinimum !== walletRent)
+            throw Error("Balance or costs changed. Review the run again.");
+          await ch.allowStart();
+          say("Approve the run in your wallet");
         }
         tx.partialSign(key);
-        return w.sign(tx);
+        const signed = await signReviewed(w, tx);
+        if (!w.local && (!await ch.board() || await ch.reviewRun(me)))
+          throw Error("A run or deployment changed. Review your wallet again.");
+        return signed;
       },
       me,
       30000,
+      !w.local,
+      { kind: "start", player: me, session: key.publicKey },
     );
     if (!receipt || receipt.err) throw Error("Start unconfirmed. Reconnect to check for a pending run.");
-    const opened = await r.account();
+    const opened = await r.account(receipt.slot);
     if (!opened.funded) throw Error("Unexpected session type");
+    ch.settlement.clear(me, receipt.sig);
+    r.openingSignature = receipt.sig;
     r.champion = opened.champion.toBase58();
-    r.fuel = FUEL;
     r.stats.slot = receipt.slot;
     g.restore(opened.game);
     return r;
   }
 
-  private async account() {
-    const r = await this.ch.pending(this.w.publicKey);
+  private async account(slot?: number) {
+    const r = await this.ch.pending(this.w.publicKey, slot);
     if (!r || !r.session.equals(this.key.publicKey)) throw Error("Run closed or replaced");
     return r;
   }
-  private send(ixs: TransactionInstruction[], cu: number, wait?: number) {
+  private send(ixs: TransactionInstruction[], cu: number, wait?: number, action?: Action) {
     return this.ch.send(
       [computeLimit(cu), ...ixs],
       (t) => {
@@ -296,6 +379,8 @@ export class Live implements Run {
       },
       this.key.publicKey,
       wait,
+      false,
+      action,
     );
   }
   private async hand() {
@@ -347,7 +432,7 @@ export class Live implements Run {
     const v = await this.send([ix], 30000);
     const a = await this.account();
     if (a.game[41] !== PHASE.FIGHT) {
-      if (JSON.stringify(v?.err).includes('"Custom":6')) throw new HandChanged();
+      if (v?.err && JSON.stringify(v.err).includes('"Custom":6')) throw new HandChanged();
       throw Error("Card unconfirmed. Reconnect to check your run.");
     }
     this.stats.slot = a.waveSlot;
@@ -477,16 +562,15 @@ export class Live implements Run {
       session = this.key.publicKey;
     const prior = await this.ch.c.getBalance(session);
     report?.(
-      `Closing the session with ${(prior / FUEL).toFixed(5)} XNT before the final fee. Waiting for the refund and run rent.`,
+      `Closing the session with ${xnt(prior)} ${currency(this.ch.net)} before the final fee. Waiting for the refund and run rent.`,
     );
-    const receipt = await this.send([this.ch.p.finish(me, session, session)], 60000);
-    if (!receipt || receipt.err || (await this.ch.pending(me)) || (await this.ch.c.getBalance(session))) {
+    const receipt = await this.send([this.ch.p.finish(me, session, session)], 60000, 30000,
+      { kind: "close", player: me, session });
+    if (!receipt || receipt.err || (await this.ch.pending(me, receipt.slot))) {
       throw Error("Score or refund unconfirmed. Use Recover run to check the remaining balance.");
     }
-    const tx = await this.ch.c
-      .getTransaction(receipt.sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 })
-      .catch(() => null);
-    this.stats.spent = tx?.meta ? (this.fuel - prior + tx.meta.fee) / FUEL : Number.NaN;
+    this.ch.settlement.clear(me, receipt.sig);
+    this.stats.spent = await confirmedFees(this.ch.c, this.openingSignature, receipt.sig, session, SESSION_BUDGET);
   }
 }
 
@@ -495,6 +579,7 @@ type Injected = {
   connect(): Promise<{ publicKey?: PublicKey } | void>;
   signTransaction(t: Transaction): Promise<Transaction>;
 };
+export const currency = (net: Net) => net.name === "mainnet" ? "XNT" : "test XNT";
 /** A wallet extension if there is one; on a local chain, a throwaway key. */
 export async function connect(net: Net): Promise<Wallet> {
   if (!net.program) throw Error("Network unavailable");
@@ -506,6 +591,7 @@ export async function connect(net: Net): Promise<Wallet> {
     return {
       publicKey: key.publicKey,
       local: true,
+      provider: "Local validator",
       sign: async (t) => {
         t.partialSign(key);
         return t;
@@ -513,21 +599,29 @@ export async function connect(net: Net): Promise<Wallet> {
     };
   }
   const w = window as unknown as Record<string, Injected & { solana?: Injected }>;
-  const p = [w.x1Wallet, w.x1wallet, w.X1Wallet, w.x1, w.backpack, w.solana]
-    .flatMap((provider) => [provider?.solana, provider])
-    .find((provider) => typeof provider?.connect === "function" && typeof provider.signTransaction === "function");
-  if (!p) throw Error("No wallet found. Connect X1 Wallet or Backpack on X1 testnet, then reload.");
+  const candidate = ["x1Wallet", "x1wallet", "X1Wallet", "x1", "backpack", ...(net.name === "mainnet" ? [] : ["solana"])]
+    .flatMap((name) => [w[name]?.solana, w[name]].map((provider) => ({ name, provider })))
+    .find(({ provider }) => typeof provider?.connect === "function" && typeof provider.signTransaction === "function");
+  const p = candidate?.provider;
+  if (!p) throw Error(`No wallet found. Connect X1 Wallet or Backpack on X1 ${net.name}, then reload.`);
   const connected = await p.connect();
   const key = connected?.publicKey ?? p.publicKey;
   if (!key) throw Error("Wallet did not return an account.");
   const publicKey = new PublicKey(key.toString());
+  const checkAccount = () => {
+    if (p.publicKey === null || (p.publicKey && p.publicKey.toString() !== publicKey.toBase58()))
+      throw Error("Wallet account changed. Reconnect to continue.");
+  };
   return {
     publicKey,
     local: false,
+    provider: candidate?.name === "backpack" ? "Backpack" : candidate?.name === "solana" ? "Browser wallet" : "X1 Wallet",
     sign: (t) => {
-      if (p.publicKey && p.publicKey.toString() !== publicKey.toBase58())
-        throw Error("Wallet account changed. Reconnect to continue.");
-      return p.signTransaction(t);
+      checkAccount();
+      return p.signTransaction(t).then((signed) => {
+        checkAccount();
+        return signed;
+      });
     },
   };
 }

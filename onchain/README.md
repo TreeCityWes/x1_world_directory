@@ -6,22 +6,24 @@ Cut through a pack to get your dash back. Every wave offers a choice between ban
 
 [Title screen](docs/menu.jpg) · [Upgrade draft](docs/cards.jpg) · [Phone combat](docs/phone.jpg)
 
-**[Play One More Block](https://www.x1.world/one-more-block)** on X1 testnet or choose **Practice** to play free without a wallet. Mainnet and prizes are disabled. This program has not had an independent security audit.
+**[Play One More Block](https://www.x1.world/one-more-block?net=testnet)** on X1 testnet or choose **Practice** to play free without a wallet. Mainnet is off by default. There are no prizes. This program has not had an independent security audit. See the [mainnet release checklist](MAINNET.md).
 
 ## X1 testnet
 
 1. Use a test wallet with test XNT and [configure the X1 testnet RPC](https://docs.x1.xyz/build-on-x1/resources). Choose **X1 Testnet** on the game menu.
-2. Check the wallet address before approving the start. A run sets aside 1 test XNT for moves and requires additional test XNT for rent and the opening fee. Unused funds and rent return when the run closes. Network fees are spent.
+2. Check the wallet address, network and upfront amount before approving the start. This build reserves 0.5 test XNT for moves plus run rent and an opening fee. Keep enough in the wallet to recover after a reload. Unused funds and rent return when the run closes. Network fees are spent.
 3. Bank after a wave or play until defeat. If you reload or lose the connection, use **Recover run** with the same wallet to settle or discard your unfinished run. A recorded score can be replayed from the leaderboard while the RPC retains the transaction history.
 
-The browser checks the network, executable program and leaderboard before enabling testnet play. If the service is unavailable, reload to retry or use [practice only](https://www.x1.world/one-more-block?net=practice).
+The browser checks the network, executable program, upgrade authority and leaderboard before enabling testnet play. If the service is unavailable, reload to retry or use [practice only](https://www.x1.world/one-more-block?net=practice).
+
+The standalone testnet recovery page at `/one-more-block/recover.html?net=testnet` in this release works without the 3D renderer, game assets or browser storage. Use the original wallet. A bankable wave must be banked, even if a different tab had already asked to discard an unfinished fight. For an uncertain transaction, keep the same browser and check again after confirmation or expiry. A local receipt contains only public identifiers and expiry. Never enter a seed phrase.
 
 | Account | X1 testnet explorer |
 | --- | --- |
 | Program | [`GMnCM3nyYU5nNP6oPd5hZNAMi8ghp4RUhTbnVbbm6kfm`](https://explorer.testnet.x1.xyz/address/GMnCM3nyYU5nNP6oPd5hZNAMi8ghp4RUhTbnVbbm6kfm) |
 | Leaderboard | [`EDcY5CHH9eoAo3GZuWb3vfLZ3oepv82SrgwNGVUddTkm`](https://explorer.testnet.x1.xyz/address/EDcY5CHH9eoAo3GZuWb3vfLZ3oepv82SrgwNGVUddTkm) |
 
-The root `npm run build` builds the client into `public/one-more-block/` before Next.js builds the site. For a local preview at `/one-more-block`, run `npm run build:game` from the repository root before `npm run dev`. Use the separate Vite server below for game development.
+With Node 24, the root `npm run build` builds the client into `public/one-more-block/` before Next.js builds the site. Follow with `npm run test:release` for the production route, policy, manifest, Practice and recovery checks. For a local preview at `/one-more-block`, run `npm run build:game` from the repository root before `npm run dev`. Use the separate Vite server below for game development.
 
 ## Local development
 
@@ -64,7 +66,7 @@ Restart Vite if it was already running when you built the program. The build wri
 
 ### What the player authorizes
 
-The local browser uses a disposable faucet wallet saved on this origin for reload tests. Never put real funds in it. The player signs Start. A separate key held in memory pays for moves from a 1 XNT test budget. The program controls withdrawals from that account and returns the remaining balance and run rent to the player in the same transaction that closes the run. A session key can still spend network fees. The client reserves headroom before each wave and offers banking when the remaining fee budget is low.
+The local browser uses a disposable faucet wallet saved on this origin for reload tests. Never put real funds in it. The player signs Start. A separate key held in memory pays for moves from a 0.5 XNT budget. The program controls withdrawals from that account and returns the remaining balance and run rent to the player in the same transaction that closes the run. A session key can still spend network fees. The client requires 0.3 XNT above the nonce rent to enter another wave. Below that threshold the player must bank.
 
 After a reload use **Recover run** with the same player wallet. A completed result can be posted, a completed wave can be banked, and an unfinished fight can be discarded after confirmation. Discarding loses its unbanked points. The wallet can close a run without the session secret. Losing the local faucet wallet itself also loses the local test identity. Older prototype layouts and recordings may be incompatible. Start a fresh test ledger after changing the rules.
 
@@ -82,7 +84,9 @@ A pick commits to the draft slot and the three displayed card codes, including g
 | `npm test` | Replay gaps and cancellation, history pagination, lunge geometry, dash buffering, retry limits and fee reserve |
 | `npm run typecheck && npm run build` | Strict TypeScript and production Vite build |
 | `npm run test:browser` | Installed Chrome, touch gestures, keyboard, rotation and banking |
-| `npm run test:local` | Fresh local validator, authorization, atomic refunds, interrupted settlement, state parity, pause and replay |
+| `npm run test:local` | Fresh local validator, authorization, atomic refunds, interrupted settlement, state parity, pause, replay and simulated mainnet wallet |
+| `npm run mainnet:prepare` | Check staged binary, browser rules, testnet deployment and current mainnet fees without signing |
+| `npm run mainnet:verify` | Check the actual mainnet deployment and finalized leaderboard after initialization |
 | `npm run test:fast` | A second validator on port 8999 with 8 ticks per slot, hand expiry and suspended-tab deadlines |
 | `node scripts/flow-check.mjs milestone` | Optional five-wave browser bot run, bank, refund and playback. A death can end the attempt early. |
 | `node scripts/cost-check.mjs` | Illustrative model using configurable CU_FEE and TX_FEE values, excluding retries and rent. It does not query public fees. |

@@ -1,5 +1,6 @@
 /** All the DOM: menu, fight overlay, card draft, results. */
 import type { Board, Entry } from "./chain.ts";
+import { SESSION_BUDGET, xnt, type openingReview } from "./fees.ts";
 import { KIND, ST, type Sim } from "./sim.ts";
 
 const p = (d: string, extra = "") => `<path d="${d}" ${extra}/>`;
@@ -173,24 +174,27 @@ export class UI {
   }
 
   menu(
-    o: { network: string; best: number; board: Board | null; me?: string },
+    o: { network: string; recoverOnly: boolean; best: number; board: Board | null; me?: string },
     play: (live: boolean, recover?: boolean) => void,
     watch: (e: Entry) => void,
     touch: boolean,
   ) {
     this.showHud(false);
     const champ = o.board?.top[0];
-    const testnet = o.network === "testnet";
+    const testnet = o.network === "testnet", mainnet = o.network === "mainnet";
+    const network = mainnet ? "Mainnet" : "Testnet";
     const note = o.board
-      ? testnet ? "Testnet only · 1 test XNT budget + rent and fees" : "Local validator · Test funds only"
-      : testnet ? "Testnet unavailable · Free practice" : "Free practice · No wallet needed";
+      ? o.recoverOnly ? "Mainnet runs paused · Recovery open"
+        : mainnet || testnet ? `${mainnet ? "Real XNT" : "Testnet only"} · ${xnt(SESSION_BUDGET)} ${testnet ? "test " : ""}XNT budget + rent and opening fee`
+        : "Local validator · Test funds only"
+      : mainnet || testnet ? `${network} unavailable · Free practice` : "Free practice · No wallet needed";
     this.screen(`<div id="menu"><section class="intro">
       <div class="eyebrow"><svg aria-hidden="true" viewBox="0 0 48 48"><path fill="currentColor" d="M24 0L29 17L47 24L29 29L24 48L19 30L0 24L18 18Z"/><circle cx="24" cy="24" r="4.8" fill="#11162c"/></svg> X1 WORLD <i></i> SURVIVAL</div>
       <h1 class="dela"><span>One</span> <span>More</span> <span>Block</span></h1>
       <p>Each killing dash recharges your blade. Bank between waves or risk half your score.</p>
-      <div class="row"><button class="btn gold" id="go">${testnet ? "Practice" : "Play"}${touch ? "" : " <kbd>Enter</kbd>"}</button>${o.board ? `<button class="btn" id="live">${testnet ? "X1 Testnet" : "Play on X1"}</button>` : ""}
+      <div class="row"><button class="btn gold" id="go">${testnet || mainnet ? "Practice" : "Play"}${touch ? "" : " <kbd>Enter</kbd>"}</button>${o.board && !o.recoverOnly ? `<button class="btn" id="live">${testnet || mainnet ? "X1 " + network : "Play on X1"}</button>` : ""}
       <button id="guide" class="textbtn">How to play</button></div>
-      <div class="small">${o.best ? `Personal best <b>${fmt(o.best)}</b> · ` : ""}${note}${o.board ? ' · <button class="textbtn" id="recover">Recover run</button>' : ""}</div>
+      <div class="small">${o.best ? `Personal best <b>${fmt(o.best)}</b> · ` : ""}${note}${o.board ? ' · <button class="textbtn" id="recover">Recover run</button>' : ""}${mainnet || testnet ? ` · <a class="textbtn" href="${import.meta.env.BASE_URL}recover.html?net=${o.network}">Recovery without graphics</a>` : ""}${mainnet ? ' · <a class="textbtn" href="?net=testnet">Testnet</a>' : ""}</div>
       ${champ ? '<button class="btn boardToggle" id="scores">Leaderboard</button>' : ""}
       </section></div>`);
     if (champ && o.board) {
@@ -218,19 +222,19 @@ export class UI {
       );
     $("#go").onclick = () => play(false);
     if (o.board) {
-      $("#live").onclick = () => play(true);
+      if (!o.recoverOnly) $("#live").onclick = () => play(true);
       $("#recover").onclick = () => play(true, true);
     }
   }
   private board(b: Board, me?: string) {
     return `<div id="board"><button class="boardToggle textbtn" id="boardClose">Close</button><h2>Leaderboard</h2><table>${b.top
-      .slice(0, 7)
+      .slice(0, 10)
       .map(
         (e, i) =>
           `<tr class="${e.player === me ? "me" : ""}"><td>${i + 1}</td><td>${short(e.player)}</td><td class="num">${fmt(e.score)}</td><td>wave ${e.wave}</td><td><button data-i="${i}" aria-label="Watch rank ${i + 1}" title="Watch this run"><svg viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg></button></td></tr>`,
       )
       .join("")}</table>
-      <div class="foot">${b.top[0].shadowKills ? `${short(b.top[0].player)}'s shadow has beaten ${b.top[0].shadowKills} player${b.top[0].shadowKills > 1 ? "s" : ""}. ` : ""}Press ▸ to replay a verified run.</div></div>`;
+      <div class="foot">${b.top[0].shadowKills ? `${short(b.top[0].player)}'s shadow has beaten ${b.top[0].shadowKills} player${b.top[0].shadowKills > 1 ? "s" : ""}. ` : ""}Press ▸ to check and replay a run while X1 history is available.</div></div>`;
   }
   showHud(on: boolean, live = false) {
     document.getElementById("film")?.remove();
@@ -435,7 +439,7 @@ export class UI {
               ? `Wave ${g.wave} survived`
               : `Wave ${g.wave} cleared`;
     this
-      .screen(`<div id="draft"><h2 aria-live="polite">${title}<small>${g.wave === 0 ? "Pick your first technique. Gold grants two levels." : `+${fmt(o.gained)} points · Pick a card for wave ${g.wave + 1}`}${o.balance ? `<span class="fuel">Fee budget · ${o.balance} XNT</span>` : ""}</small></h2><div class="cards">${g.cards
+      .screen(`<div id="draft"><h2 aria-live="polite">${title}<small>${g.wave === 0 ? "Pick your first technique. Gold grants two levels." : `+${fmt(o.gained)} points · Pick a card for wave ${g.wave + 1}`}${o.balance ? `<span class="fuel">Fee budget · ${o.balance}</span>` : ""}</small></h2><div class="cards">${g.cards
       .map((c, i) => {
         const id = c & 127,
           gold = c & 128,
@@ -514,7 +518,7 @@ export class UI {
   }
   async veil(
     title: string,
-    text: string,
+    text: string | ReturnType<typeof openingReview>,
     button?: string,
     other?: string,
     escapePrimary = false,
@@ -525,7 +529,23 @@ export class UI {
     dialog.setAttribute("aria-labelledby", "dialog-title");
     dialog.innerHTML = '<h2 id="dialog-title"></h2><p></p><div class="row"></div>';
     dialog.querySelector("h2")!.textContent = title;
-    dialog.querySelector("p")!.textContent = text;
+    const body = dialog.querySelector("p")!;
+    if (typeof text === "string") body.textContent = text;
+    else {
+      dialog.className = "quote";
+      const owner = document.createElement("div"), total = document.createElement("strong");
+      owner.textContent = text.owner;
+      total.textContent = text.total;
+      const list = document.createElement("dl");
+      for (const [name, amount] of text.rows) {
+        const term = document.createElement("dt"), value = document.createElement("dd");
+        term.textContent = name;
+        value.textContent = amount;
+        list.append(term, value);
+      }
+      body.before(owner, total, list);
+      body.textContent = text.note;
+    }
     this.root.append(dialog);
     return new Promise((resolve) => {
       const add = (label: string, answer: boolean) => {

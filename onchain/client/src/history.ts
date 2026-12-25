@@ -19,7 +19,7 @@ const pair = (b: Uint8Array): [number, number] => {
   return [v.getInt32(0, true), v.getInt32(4, true)];
 };
 function check(ok: unknown): asserts ok {
-  if (!ok) throw Error("This recording is incomplete or uses different rules. Playback stopped.");
+  if (!ok) throw Error("This recording is incomplete or malformed. Playback stopped.");
 }
 
 function instructions(t: VersionedTransactionResponse, program: PublicKey, run: PublicKey) {
@@ -158,6 +158,9 @@ export function read(ixs: Ix[], txs: number): Tape {
 }
 
 export function verify(g: Sim, t: Tape, entry?: Entry) {
+  function check(ok: unknown): asserts ok {
+    if (!ok) throw Error("Replay does not match the game rules or published result. Playback stopped.");
+  }
   g.init(t.shadow);
   for (const s of t.steps) {
     check(g.phase === PHASE.DRAFT);

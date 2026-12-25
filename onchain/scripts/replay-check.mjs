@@ -18,7 +18,7 @@ const P = new Protocol(new PublicKey(program));
 const wasm = fs.readFileSync(new URL("../client/public/omb.wasm", import.meta.url));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function send(ixs, signers, want = "ok") {
+async function send(ixs, signers, capture) {
   const tx = new Transaction().add(...ixs);
   const { blockhash, lastValidBlockHeight } = await c.getLatestBlockhash("confirmed");
   tx.recentBlockhash = blockhash;
@@ -26,12 +26,13 @@ async function send(ixs, signers, want = "ok") {
   tx.sign(...signers);
   const sig = await c.sendRawTransaction(tx.serialize(), { skipPreflight: true });
   const { value } = await c.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
-  if (want === "ok" && value.err) throw Error(`tx failed: ${JSON.stringify(value.err)}`);
-  if (want === "fail") {
-    if (!value.err) throw Error("tx should have been rejected");
-    return JSON.stringify(value.err);
-  }
+  if (value.err) throw Error(`tx failed: ${JSON.stringify(value.err)}`);
   const t = await c.getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+  if (capture) {
+    const log = t?.meta?.logMessages.find(line => line.startsWith("Program data: "));
+    if (!log) throw Error("Missing replay data");
+    capture(...log.split(" ").slice(2).map(field => Buffer.from(field, "base64")));
+  }
   return t?.meta?.computeUnitsConsumed ?? 0;
 }
 const fund = async (k, xnt) => {
@@ -47,10 +48,14 @@ async function play(n) {
     session = Keypair.generate(),
     run = P.run(player.publicKey);
   await Promise.all([fund(player.publicKey, 5), fund(session.publicKey, 5)]);
-  const startCu = await send([P.start(player.publicKey, session.publicKey)], [player]);
   const g = await Sim.load(wasm);
-  const top = Protocol.readBoard((await c.getAccountInfo(P.board)).data).top[0];
-  g.init(top?.build);
+  const compare = async (step) => {
+    const state = Protocol.readRun((await c.getAccountInfo(run)).data).game;
+    if (!Buffer.from(g.bytes).equals(state)) throw Error("Browser and program differ after " + step);
+    bytesChecked += GAME_SIZE;
+  };
+  const startCu = await send([P.start(player.publicKey, session.publicKey)], [player], shadow => g.init(shadow));
+  await compare("start");
   let pickCu = 0;
   while (g.phase === PHASE.DRAFT && g.wave < maxWave) {
     // cards come from a block hash that did not exist while the wave was fought
@@ -59,9 +64,11 @@ async function play(n) {
     while (!(hash = hashAt((await c.getAccountInfo(SLOT_HASHES)).data, targetSlot))) await sleep(150);
     g.dealFromHash(hash, run.toBytes());
     const cards = g.cards;
+    let fresh;
     pickCu = await send(
       [computeLimit(60000), P.pick(player.publicKey, session.publicKey, n % 3, targetSlot, cards)],
       [session],
+      (_, seed) => { fresh = seed; },
     );
     const dealt = Protocol.readRun((await c.getAccountInfo(run)).data).game;
     const took = cards[n % 3],
@@ -72,7 +79,8 @@ async function play(n) {
       dealt[68 + (took & 15)] !== Math.min(3, before + (took & 128 ? 2 : 1))
     )
       throw Error("X1 dealt different cards");
-    g.restore(dealt);
+    if (!g.pick(n % 3, fresh.readInt32LE(), fresh.readInt32LE(4))) throw Error("Pick failed");
+    await compare("pick");
     while (g.phase === PHASE.FIGHT) {
       const first = g.tick,
         inputs = [];
@@ -110,6 +118,7 @@ async function play(n) {
       [session],
     );
     g.bank();
+    await compare("bank");
   }
   const finishCu = await send(
     [
@@ -150,6 +159,8 @@ const done = await Promise.all(Array.from({ length: players }, (_, i) => play(i)
 const board = Protocol.readBoard((await c.getAccountInfo(P.board)).data);
 for (const d of done) {
   const e = board.top.find((t) => t.player === d.key);
+  if (!e && d.score > 0 && (board.top.length < 10 || d.score > board.top.at(-1).score))
+    throw Error("Missing qualifying score");
   if (e && e.score !== d.score) throw Error("board disagrees with the run");
 }
 const byWave = new Map();

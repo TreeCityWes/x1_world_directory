@@ -5,23 +5,20 @@ import { Input } from "./input.ts";
 import { Audio } from "./audio.ts";
 import { UI, fmt, short } from "./ui.ts";
 import { recall, verify } from "./history.ts";
-import { Chain, HandChanged, Live, Practice, Replay, connect, type Net, type Run, type Wallet } from "./net.ts";
+import { Chain, HandChanged, Live, Practice, Replay, connect, type Run, type Wallet } from "./net.ts";
 import type { Board, Entry } from "./chain.ts";
-import { TESTNET } from "./testnet.ts";
+import { RELEASE, selectNetwork, sha256, type Deployment } from "./release.ts";
+import { reclaim } from "./reclaim.ts";
+import { openingReview, xnt } from "./fees.ts";
 
-/** `program` stays null until someone actually deploys there. */
 declare const __LOCAL_PROGRAM__: string | null;
-const NETS: Record<string, Net> = {
-  local: { name: "local", rpc: "http://127.0.0.1:8899", program: __LOCAL_PROGRAM__, faucet: true },
-  testnet: TESTNET,
-  practice: { name: "practice", rpc: "", program: null, faucet: false },
-  mainnet: { name: "mainnet", rpc: "https://rpc.mainnet.x1.xyz", program: null, faucet: false },
-};
+declare const __MAINNET__: Deployment | null;
 const Q = new URLSearchParams(location.search);
-const localHost = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
-const requested = Q.get("net") ?? (localHost ? "local" : "testnet");
-const net = requested === "mainnet" || requested === "practice" || (requested === "local" && localHost)
-  ? NETS[requested] : NETS.testnet;
+const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+const net = selectNetwork(Q.get("net"), loopback, __LOCAL_PROGRAM__, __MAINNET__);
+const localHost = loopback && net.name !== "mainnet";
+const mainnet = net.name === "mainnet";
+const recoverOnlyMode = net.name === "mainnet" && net.mode === "recover";
 const chain = net.program ? new Chain(net) : null;
 // Load the network state alongside the 3D assets. Practice also works without an RPC.
 const openingBoard = chain?.board().catch(() => null);
@@ -37,7 +34,9 @@ const canvas = document.getElementById("c") as HTMLCanvasElement,
   sfx = new Audio(),
   view = new View(canvas);
 const assets = import.meta.env.BASE_URL;
-const g = await Sim.load(await (await fetch(assets + "omb.wasm")).arrayBuffer());
+const rules = await (await fetch(assets + "omb.wasm")).arrayBuffer();
+const matchingRules = net.faucet || net.name === "practice" || await sha256(new Uint8Array(rules)).catch(() => null) === RELEASE.wasm;
+const g = await Sim.load(rules);
 await Promise.all([
   view.load(assets + "cast.glb"),
   document.fonts.load("20px Dela"),
@@ -60,8 +59,8 @@ let acc = 0,
   ended: (() => void) | null = null,
   busy = false;
 const best = {
-  get: () => Number(localStorage.getItem("omb.best") ?? 0),
-  set: (n: number) => localStorage.setItem("omb.best", String(n)),
+  get: () => { try { return Number(localStorage.getItem("omb.best") ?? 0); } catch { return 0; } },
+  set: (n: number) => { try { localStorage.setItem("omb.best", String(n)); } catch { /* private browsing */ } },
 };
 const input = new Input(canvas, view, () => mode === "fight" && !paused);
 
@@ -384,7 +383,7 @@ async function choose(r: Run, film: Replay | null, gained: number, flawless: boo
         auto: film?.choice,
         next: film ? null : rival(),
         boss: shadowPreview(),
-        balance: r instanceof Live ? r.balance : undefined,
+        balance: r instanceof Live ? r.balance + (mainnet ? " XNT" : " test XNT") : undefined,
       },
       () => sfx.hover(),
     );
@@ -395,50 +394,35 @@ async function choose(r: Run, film: Replay | null, gained: number, flawless: boo
   }
 }
 async function openLive(recoverOnly: boolean) {
-  if (!chain || !board || (bot && !net.faucet)) throw Error("Live play unavailable");
+  if (!chain || !board || (bot && !net.faucet) || (recoverOnlyMode && !recoverOnly)) throw Error("Live play unavailable");
   void ui.veil("Entering the field", "Connecting");
   if (!wallet?.local) wallet = await connect(net);
   await refresh();
   if (!board) throw Error("Leaderboard unavailable. Try again later.");
-  const prior = await chain.pending(wallet.publicKey);
+  const prior = await chain.reviewRun(wallet.publicKey);
   if (prior) {
-    const ph = prior.game[41],
-      bank = ph === PHASE.DRAFT && prior.game[40] > 0;
-    const finished = ph === PHASE.BANKED || ph === PHASE.DEAD;
-    const balance = prior.funded ? await chain.c.getBalance(prior.session) : 0;
-    const label = finished ? "Post score" : bank ? "Bank & close" : "Close unfinished run";
-    const ok = await ui.veil(
-      "Recover run",
-      `Wave ${prior.game[40]} · ${fmt(new DataView(prior.game.buffer, prior.game.byteOffset).getUint32(8, true))} points. ${finished || bank ? "Save this result and" : "Lose unbanked points and"} reclaim ${(balance / 1e9).toFixed(4)} XNT plus run rent.`,
-      label,
-      "Keep for later",
-    );
-    if (ok) {
-      void ui.veil("Recovering", "Checking the score and refund");
-      const posted = await Live.recover(chain, wallet, prior);
-      await refresh().catch(() => {
-        board = null;
-      });
-      ui.toast(posted ? "Score posted. Run closed and funds returned." : "Run closed and funds returned.");
-    }
+    const posted = await reclaim(chain, wallet, prior, async (summary, label) => {
+      const ok = await ui.veil("Recover run", summary, label, "Keep for later");
+      if (ok) void ui.veil("Recovering", "Checking the score and refund");
+      return ok;
+    });
+    await refresh().catch(() => { board = null; });
+    ui.toast(posted ? "Score posted. Run closed and funds returned." : "Run closed and funds returned.");
     return null;
   }
   if (recoverOnly) {
-    ui.toast("No pending run or refund for this wallet.");
+    ui.toast("No pending run visible for this wallet. If you just signed on another device, check again after confirmation.");
     return null;
   }
-  if (
-    !wallet.local &&
-    !(await ui.veil(
-      "Start on X1 testnet?",
-      `Use test XNT only. Wallet ${short(wallet.publicKey.toBase58())} sets aside 1 test XNT for moves, plus rent and the opening fee. Finish or recover the run to reclaim unused funds and rent. No prizes.`,
-      "Approve in wallet",
-      "Cancel",
-    ))
-  )
-    return null;
   void ui.veil("Entering the field", "Opening your run");
-  return Live.start(chain, wallet, g, (s) => ui.veilText(s));
+  const address = wallet.provider + "\n" + wallet.publicKey.toBase58();
+  return Live.start(chain, wallet, g, (s) => ui.veilText(s), async (quote) => {
+    const ok = await ui.veil(`Start on X1 ${net.name}?`, openingReview(mainnet, address, quote), "Review in wallet", "Cancel");
+    if (ok) {
+      void ui.veil("Opening your run", "Confirming the network and fees");
+    }
+    return ok;
+  });
 }
 async function loadFilm(watch: Entry) {
   const controller = new AbortController();
@@ -606,8 +590,8 @@ async function play(live: boolean, watch?: Entry, recoverOnly = false) {
       const cost = net.faucet
         ? "on the local validator"
         : Number.isFinite(r.stats.spent)
-          ? `with ${r.stats.spent.toFixed(4)} XNT in session fees`
-          : "on X1 testnet";
+          ? `with ${xnt(r.stats.spent)} ${mainnet ? "XNT" : "test XNT"} in total fees`
+          : `on X1 ${net.name}. Fee total unavailable`;
       const moves =
         r.stats.sent === r.stats.proven && g.killer !== 6
           ? `all ${fmt(r.stats.proven)} of your moves`
@@ -623,7 +607,7 @@ async function play(live: boolean, watch?: Entry, recoverOnly = false) {
         prev: live ? old : prev,
         live,
         why: film
-          ? `${film.stats.note}Verified against ${film.tape.txs} transactions.`
+          ? `${film.stats.note}Matched ${film.tape.txs} confirmed transactions from X1 RPC.`
           : r.stats.note || undefined,
         watch: film ? short(film.entry.player) : undefined,
       },
@@ -691,7 +675,7 @@ function menu() {
   view.reset(g);
   sfx.boss = false;
   ui.menu(
-    { network: net.name, best: best.get(), board, me: wallet?.publicKey.toBase58() },
+    { network: net.name, recoverOnly: recoverOnlyMode, best: best.get(), board, me: wallet?.publicKey.toBase58() },
     (l, recover) => void play(l, undefined, recover),
     (e) => void play(false, e),
     input.touch,
@@ -731,7 +715,8 @@ document.addEventListener("visibilitychange", () => {
   else if (!document.hidden && paused && run?.live && Date.now() >= pauseDeadline) void resume();
 });
 
-board = (await openingBoard) ?? null;
+board = matchingRules ? (await openingBoard) ?? null : null;
+document.getElementById("fallback")?.remove();
 menu();
 view.cut();
 requestAnimationFrame(frame);

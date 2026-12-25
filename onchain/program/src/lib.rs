@@ -126,6 +126,9 @@ fn load<'a, T>(a: &'a AccountInfo, program: &Pubkey, magic: u64) -> Result<&'a m
 
 fn process(program: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     let (op, rest) = data.split_first().ok_or(ProgramError::InvalidInstructionData)?;
+    if matches!(*op, 0 | 1 | 4 | 5) && !rest.is_empty() {
+        return Err(ProgramError::InvalidInstructionData);
+    }
     match op {
         0 => init_board(program, accounts),
         1 => start(program, accounts),
@@ -401,7 +404,9 @@ fn abandon(program: &Pubkey, accounts: &[AccountInfo]) -> ProgramResult {
     if !player.is_signer() || player.key() != &r.player {
         return Err(ProgramError::MissingRequiredSignature);
     }
-    if r.game.phase == phase::DEAD || r.game.phase == phase::BANKED {
+    // A move can land while the player is approving recovery. Preserve a
+    // completed wave for wallet banking even if a discard was already signed.
+    if r.game.phase != phase::FIGHT && !(r.game.phase == phase::DRAFT && r.game.wave == 0) {
         return Err(E::WrongPhase.into());
     }
     refund(program, run, player, r.funded, r.session, &accounts[2..])?;

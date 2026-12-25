@@ -61,6 +61,9 @@ if (!(await c.getAccountInfo(P.board)))
     [thief],
   );
 await rejects("create the board twice", [P.initBoard(thief.publicKey)], [thief]);
+const nonCanonical = P.start(me.publicKey, key.publicKey);
+nonCanonical.data = Buffer.concat([nonCanonical.data, Buffer.of(1)]);
+await rejects("start must have the exact instruction length", [nonCanonical], [me]);
 const run = P.run(me.publicKey),
   g = await Sim.load(wasm);
 for (const lamports of [0, 900000, await c.getMinimumBalanceForRentExemption(3128), LAMPORTS_PER_SOL]) {

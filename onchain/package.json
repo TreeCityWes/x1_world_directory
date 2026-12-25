@@ -6,13 +6,17 @@
     "dev": "vite --config client/vite.config.mjs",
     "build": "vite build --config client/vite.config.mjs",
     "typecheck": "tsc -p tsconfig.json",
+    "mainnet:prepare": "node scripts/mainnet-check.mjs prepare",
+    "mainnet:verify": "node scripts/mainnet-check.mjs verify",
+    "mainnet:artifact": "node scripts/mainnet-check.mjs artifact",
     "test": "node --experimental-transform-types --test scripts/client.test.mjs",
     "test:browser": "node scripts/input-check.mjs touch && node scripts/flow-check.mjs offline",
-    "test:local": "node scripts/attack-check.mjs && node scripts/session-check.mjs && node scripts/replay-check.mjs 3 7 125 && node scripts/input-check.mjs pause && node scripts/flow-check.mjs local && node scripts/history-check.mjs",
+    "test:local": "node scripts/attack-check.mjs && node scripts/session-check.mjs && node scripts/replay-check.mjs 3 7 125 && node scripts/input-check.mjs pause && node scripts/flow-check.mjs local && node scripts/history-check.mjs && node scripts/wallet-check.mjs",
     "test:fast": "node scripts/expired-check.mjs && node scripts/flow-check.mjs fast"
   },
   "dependencies": {
     "@solana/web3.js": "1.99.0",
+    "bs58": "6.0.0",
     "buffer": "6.0.3",
     "three": "0.185.1"
   },

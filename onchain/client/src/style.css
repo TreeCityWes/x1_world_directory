@@ -1042,6 +1042,8 @@ body:not(.drawn) #wave {
   font: 400 clamp(23px, 4vw, 36px) / 1.14 Dela;
 }
 #veil p {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
   margin: 18px 0 0;
   font-size: 17px;
   color: #c8dbfc;
@@ -1050,6 +1052,49 @@ body:not(.drawn) #wave {
 #veil .row:not(:empty) {
   justify-content: center;
   margin-top: 24px;
+}
+#veil.quote > div:first-of-type {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  margin-top: 10px;
+  color: #c8dbfc;
+}
+#veil.quote strong {
+  display: block;
+  margin-top: 8px;
+  color: #ffda70;
+  font-size: clamp(17px, 5vw, 22px);
+}
+#veil.quote dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 8px;
+  text-align: left;
+  padding: 12px 0;
+  margin: 12px 0 0;
+  border-block: 1px solid #76beff45;
+}
+#veil.quote dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: #a5edff;
+}
+#veil.quote p {
+  margin-top: 12px;
+  font-size: 15px;
+}
+#veil.quote .row {
+  gap: 8px;
+}
+#fallback {
+  position: fixed;
+  inset: auto 0 4vh;
+  text-align: center;
+  color: #a5edff;
+  z-index: 20;
+  pointer-events: auto;
 }
 #veil .btn {
   padding: 0 16px;

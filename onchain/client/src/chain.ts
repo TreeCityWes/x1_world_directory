@@ -83,8 +83,10 @@ export class Protocol {
     const v = new DataView(d.buffer, d.byteOffset, d.byteLength);
     if (d.length !== RUN_SIZE || Buffer.from(d.subarray(0, 8)).toString() !== "OMBRUN01")
       throw Error("Unrecognized run account");
+    const funded = v.getBigUint64(120, true);
+    if (funded > 1n) throw Error("Unsupported session funding type");
     return {
-      funded: d[120] === 1,
+      funded: funded === 1n,
       player: new PublicKey(d.subarray(8, 40)),
       session: new PublicKey(d.subarray(40, 72)),
       targetSlot: Number(v.getBigUint64(72, true)),

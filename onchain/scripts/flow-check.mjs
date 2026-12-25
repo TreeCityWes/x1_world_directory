@@ -223,7 +223,7 @@ async function verifyPlayback(p, score) {
   await p.click("#fast");
   await p.waitForFunction(() => window.omb.mode === "end", null, { timeout: 90000 });
   assert.equal(await p.evaluate(() => window.omb.g.score), score);
-  assert.match(await p.innerText("#end"), /Verified against/);
+  assert.match(await p.innerText("#end"), /Matched \d+ confirmed transactions/);
   console.log("PASS verified replay", score, await p.innerText("#end .why"));
   await p.close();
 }

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Recover a run · One More Block</title>
+    <style>
+      :root { color-scheme:dark; background:#070d22; color:#eef5ff; font:17px/1.5 system-ui,sans-serif }
+      main { max-width:30rem; margin:8vh auto; padding:clamp(16px,4vw,36px); background:#112143; border:1px solid #2c496a; border-radius:14px }
+      h1 { font-size:1.8rem; margin:.5rem 0 }
+      h2 { font-size:.82rem; text-transform:uppercase; letter-spacing:.12em; color:#a5edff }
+      p { color:#c8dbfc; white-space:pre-line; overflow-wrap:anywhere; font-variant-numeric:tabular-nums }
+      button { padding:.75rem 1rem; margin:4px 8px 6px 0; font:inherit; font-weight:700; cursor:pointer; background:#ffda70; color:#071127; border:none; border-radius:5px }
+      button:disabled { opacity:.6; cursor:wait }
+      #cancel { background:#274269; color:white }
+      a { color:#a5edff }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h2>One More Block · <span id="network">X1</span></h2>
+      <h1>Recover a run</h1>
+      <p>Use the wallet that started the run. This page can close a run and return remaining funds. It cannot open a new run.</p>
+      <p id="status" role="status">Loading wallet checks…</p>
+      <button id="check" disabled>Check my wallet</button>
+      <button id="cancel" hidden>Keep for later</button>
+      <p><a id="back" href="%BASE_URL%">Back to game</a> · <a href="?net=testnet">Testnet recovery</a></p>
+    </main>
+    <script type="module" src="/src/recover.ts"></script>
+  </body>
+</html>

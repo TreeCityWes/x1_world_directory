@@ -2,9 +2,13 @@ import type { NextConfig } from "next";
 
 const isDev = process.env.NODE_ENV === "development";
 
-const contentSecurityPolicy = (rpc: string) => [
+const mainnetMode = process.env.OMB_MAINNET_MODE;
+const gameRpc = mainnetMode === "live" || mainnetMode === "recover"
+  ? "https://rpc.testnet.x1.xyz https://rpc.mainnet.x1.xyz"
+  : "https://rpc.testnet.x1.xyz";
+const contentSecurityPolicy = (rpc: string, game = false) => [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'${isDev ? " 'unsafe-eval'" : ""}`,
+  `script-src 'self'${game && !isDev ? "" : " 'unsafe-inline'"} 'wasm-unsafe-eval'${isDev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
@@ -46,7 +50,11 @@ const nextConfig: NextConfig = {
       { source: "/(.*)", headers: securityHeaders },
       {
         source: "/one-more-block/:path*",
-        headers: [{ key: "Content-Security-Policy", value: contentSecurityPolicy("https://rpc.testnet.x1.xyz") }],
+        headers: [{ key: "Content-Security-Policy", value: contentSecurityPolicy(gameRpc, true) }],
+      },
+      {
+        source: "/one-more-block/release.json",
+        headers: [{ key: "Cache-Control", value: "no-store" }],
       },
     ];
   },
