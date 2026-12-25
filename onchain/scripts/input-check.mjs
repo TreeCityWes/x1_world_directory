@@ -144,17 +144,23 @@ async function pause() {
     "X1: pause time is limited, then the fight restarts by itself",
     `tick ${d.tick} to ${e.tick}`,
   );
-  await p.waitForFunction(() => window.omb.mode === "end", undefined, { timeout: 45000 });
-  await p
-    .waitForFunction(
-      () => /X1 replayed all/.test(document.getElementById("proof")?.textContent ?? ""),
-      undefined,
-      { timeout: 20000 },
-    )
-    .catch(() => {});
+  // Some opening cards clear the wave even after the player stops moving.
+  // In that case the run waits for a bank decision before it can settle.
+  try {
+    await p.waitForSelector("#end, #bank", { timeout: 45000 });
+    if (await p.locator("#bank").isVisible()) {
+      await p.waitForTimeout(500); // Draft choices ignore input during the first 320 ms.
+      await p.click("#bank");
+      await p.waitForSelector("#end", { timeout: 30000 });
+    }
+    await p.waitForSelector("#proof:not(:empty)", { timeout: 20000 });
+  } catch (err) {
+    console.error("Pause settlement", await at(), (await p.innerText("body")).slice(-350), errs);
+    throw err;
+  }
   const t = await p.evaluate(() => document.getElementById("end").innerText.replace(/\s+/g, " "));
   say(
-    /X1 replayed all/.test(t) && !/too late|differently/.test(t),
+    /X1 replayed all/.test(t) && /Refund confirmed/.test(t) && !/too late|differently/.test(t),
     "X1: a paused run still settles",
     t.slice(0, 260),
   );
