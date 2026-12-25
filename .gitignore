@@ -12,6 +12,9 @@
 
 # testing
 /coverage
+/output/playwright/
+/.playwright-cli/
+/supabase/.temp/
 
 # next.js
 /.next/

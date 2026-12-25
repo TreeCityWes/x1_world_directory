@@ -36,3 +36,14 @@ jobs:
         # Asserts: menu renders, run starts, countdown ticks, scene draws,
         # W moves the world, rigged gait animates, zero page errors.
         run: npm run smoke
+      - name: Exercise recovery-only production build with public fixture addresses
+        env:
+          OMB_MAINNET_MODE: recover
+          OMB_MAINNET_PROGRAM: "So11111111111111111111111111111111111111112"
+          OMB_MAINNET_AUTHORITY: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        run: npm run build && npm run test:release
+      - name: Rehearse migrations and test persistent claims on loopback
+        run: npm run db:up && npm run test:db
+      - name: Stop local database
+        if: always()
+        run: npm run db:stop

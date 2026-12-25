@@ -3,14 +3,15 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useGame } from "@/lib/gameStore";
+import { readLocal, writeLocal } from "@/lib/storage";
 
 const ARRIVAL_KEY = "x1world_arrival_v1";
 
 function initialArrivalShow() {
   if (typeof window === "undefined") return false;
-  if (localStorage.getItem(ARRIVAL_KEY) === "1") return false;
+  if (readLocal(ARRIVAL_KEY) === "1") return false;
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    localStorage.setItem(ARRIVAL_KEY, "1");
+    writeLocal(ARRIVAL_KEY, "1");
     return false;
   }
   return true;
@@ -22,7 +23,7 @@ export default function ArrivalIntro() {
   const [show, setShow] = useState(initialArrivalShow);
 
   const dismiss = () => {
-    if (typeof window !== "undefined") localStorage.setItem(ARRIVAL_KEY, "1");
+    writeLocal(ARRIVAL_KEY, "1");
     setShow(false);
   };
 

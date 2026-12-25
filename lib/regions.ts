@@ -8,6 +8,7 @@
  * Placement is automatic: a Fibonacci sphere spreads any number of projects
  * evenly around the globe, so the list can grow without hand-placing.
  */
+import arena from "@/lib/game/arena-v1.json";
 import projects from "@/projects.json";
 import siteStatus from "@/lib/site-status.json";
 
@@ -154,13 +155,13 @@ function fibonacciDir(i: number, n: number): [number, number, number] {
   return [Math.cos(theta) * r, y, Math.sin(theta) * r];
 }
 
-// Sites confirmed DOWN by scripts/check-sites.js are hidden from the globe.
-// (No status entry yet = assumed up, with the placeholder screenshot.)
-// x1.world is exempt — it's THIS site ("you are here"), not deployed yet.
-const live = projects.filter((p) => {
-  if (p.domain === "x1.world") return true;
-  const s = status[slugify(`${p.project}-${p.domain}`)];
-  return !s || s.ok;
+// Keep ranked positions stable across directory additions and uptime checks.
+// Removing an arena project requires an explicit map and board migration.
+const catalog = new Map(projects.map(p => [slugify(`${p.project}-${p.domain}`), p]));
+const live = arena.map(id => {
+  const project = catalog.get(id);
+  if (!project) throw Error(`Missing arena v1 project: ${id}`);
+  return project;
 });
 
 export const regions: Region[] = live.map((p, i) => {

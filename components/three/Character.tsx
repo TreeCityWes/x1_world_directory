@@ -9,6 +9,7 @@ import { CHARACTERS } from "@/lib/characters";
 import { prefersReducedMotion } from "@/lib/motion";
 import CharacterBody from "./CharacterBody";
 import { PLANET_RADIUS } from "./Planet";
+import { BIG } from "@/lib/game/scale";
 
 const Y = new THREE.Vector3(0, 1, 0);
 const _target = new THREE.Quaternion();
@@ -28,6 +29,37 @@ function getShadowTexture() {
   ctx.fillRect(0, 0, 128, 128);
   shadowTex = new THREE.CanvasTexture(c);
   return shadowTex;
+}
+
+// big world: a faint cool fresnel edge on the hero, so the runner separates
+// from the dark ground under the chase cam (a rim LIGHT would also pool on
+// the floor behind them; a shader rim lights only the silhouette)
+const RIM_COLOR = new THREE.Color("#7aa8ff").multiplyScalar(0.55);
+const RIM_TYPES = new Set(["MeshStandardMaterial", "MeshPhysicalMaterial", "MeshLambertMaterial", "MeshPhongMaterial", "MeshToonMaterial"]);
+
+/** Clone every lit material under `root` with a fresnel rim (once per mesh). */
+function addRim(root: THREE.Object3D) {
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.material || mesh.userData.rim) return;
+    const patch = (orig: THREE.Material) => {
+      if (!RIM_TYPES.has(orig.type)) return orig;
+      const m = orig.clone();
+      m.onBeforeCompile = (sh) => {
+        sh.uniforms.uRim = { value: RIM_COLOR };
+        sh.fragmentShader =
+          "uniform vec3 uRim;\n" +
+          sh.fragmentShader.replace(
+            "#include <dithering_fragment>",
+            "#include <dithering_fragment>\n  float rimF = 1.0 - abs(dot(normalize(normal), normalize(vViewPosition)));\n  gl_FragColor.rgb += uRim * pow(rimF, 2.5);",
+          );
+      };
+      m.customProgramCacheKey = () => "hero-rim";
+      return m;
+    };
+    mesh.material = Array.isArray(mesh.material) ? mesh.material.map(patch) : patch(mesh.material);
+    mesh.userData.rim = true;
+  });
 }
 
 /**
@@ -53,6 +85,10 @@ export default function Character() {
   const phase = useRef(0);
 
   useFrame((state, dt) => {
+    // big world: rim every hero mesh as it appears (models load suspended and
+    // swap on character change; already-rimmed meshes are skipped, so this
+    // is a cheap walk of a few dozen nodes)
+    if (BIG && bob.current) addRim(bob.current);
     const t = state.clock.elapsedTime;
     const speedNorm = Math.min(moveState.speed / 2.2, 1);
     // ~2.5 steps/s at full sprint — the old cadence (1.3/s) read as a glide
@@ -138,7 +174,9 @@ export default function Character() {
       {/* hero lighting — ONE tight white kicker. The old wide-radius pair
           (white + aura-colored) painted big green/blue pools on the ground
           that followed the runner — read as a glitch, not a glow. */}
-      <pointLight position={[0.4, 0.8, 0.55]} intensity={1.1} distance={1.4} color="#dbe6ff" />
+      {/* (halved in the big world: on the matte ground it painted a white disc
+          under the runner, and the shader rim now does the separating) */}
+      <pointLight position={[0.4, 0.8, 0.55]} intensity={BIG ? 0.55 : 1.1} distance={1.4} color="#dbe6ff" />
       {/* GROUNDING (LEG-ISSUE.md): a soft contact shadow feathered into the
           surface — it never bobs with the body, which is what sells feet
           touching ground instead of a hover pad */}

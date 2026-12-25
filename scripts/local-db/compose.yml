@@ -1,0 +1,33 @@
+name: x1-world-local
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: x1world
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: x1world-local-only
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/001-init.sql:ro
+      - ../../supabase/migrations:/migrations:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d x1world"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  rest:
+    image: public.ecr.aws/supabase/postgrest:v16.2
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGRST_DB_URI: postgres://authenticator:x1world-local-only@db:5432/x1world
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: x1world-local-development-secret-not-for-deployment
+    ports:
+      - "127.0.0.1:55433:3000"
+volumes:
+  data:

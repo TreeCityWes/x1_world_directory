@@ -19,13 +19,37 @@ export const MAX_CAPTURES = 120;
 export const WIN_BONUS_SITES = 65;
 
 /**
+ * Which planet a run was played on. Big runs collect beacons on contact
+ * and win at a dozen sites; classic runs touch pads and win near
+ * a full map. They rank on separate boards and are checked by separate rules.
+ */
+export type WorldId = "classic" | "big";
+export const WORLDS: readonly WorldId[] = ["classic", "big"];
+export const isWorld = (w: unknown): w is WorldId => w === "classic" || w === "big";
+
+/** Shared with the simulation so score checks match site availability. */
+export const BIG_WIN_TARGET = 12;
+export const INITIAL_ACTIVE_SITES = 3;
+export const SITE_RESPAWN_SECONDS = 2.5;
+
+export const WORLD_RULES: Record<
+  WorldId,
+  { fullClearSites: number; winMinCaptures: number; captureMinSec: number; initialCaptures: number }
+> = {
+  // win bonus scales to a ~full map; a win needs at least a serious clear
+  classic: { fullClearSites: WIN_BONUS_SITES, winMinCaptures: 20, captureMinSec: 0, initialCaptures: INITIAL_ACTIVE_SITES },
+  // The first three are available immediately; replacements spawn one at a time.
+  big: { fullClearSites: BIG_WIN_TARGET, winMinCaptures: BIG_WIN_TARGET, captureMinSec: SITE_RESPAWN_SECONDS, initialCaptures: INITIAL_ACTIVE_SITES },
+};
+
+/**
  * Conquest bonus when the run is won — scales with sites captured so a
  * minimal clear doesn't dominate short runs (GROK-REVIEW §4).
- * Formula: `round(400 + 600 * captured / WIN_BONUS_SITES)`.
+ * Formula: `round(400 + 600 * captured / fullClearSites)` (65 classic, 12 big).
  */
-export function winBonus(captured: number): number {
+export function winBonus(captured: number, fullClearSites = WIN_BONUS_SITES): number {
   const c = Math.max(0, captured);
-  return Math.round(400 + (600 * c) / Math.max(1, WIN_BONUS_SITES));
+  return Math.round(400 + (600 * c) / Math.max(1, fullClearSites));
 }
 
 export const DIFFICULTY_SCORE_MULT = {
@@ -58,7 +82,7 @@ export type Mutator = {
 
 export const MUTATORS: Mutator[] = [
   { id: "none", name: "Standard Conditions", desc: "No weekly twist. Pure ninja.", scoreMult: 1, timeMult: 1 },
-  { id: "rush", name: "Half Time, 2× Score", desc: "4-minute runs. All scoring doubled.", scoreMult: 2, timeMult: 0.5 },
+  { id: "rush", name: "Half Time, 2× Score", desc: "3½-minute runs. All scoring doubled.", scoreMult: 2, timeMult: 0.5 },
   { id: "bridgeSurge", name: "Bridge Surge", desc: "Every site capture clears nearby enemies.", scoreMult: 1, timeMult: 1, bridgeSurge: true },
   { id: "cursedStart", name: "Cursed Starts +1 Level", desc: "Cursed runs begin at level 2.", scoreMult: 1, timeMult: 1, startLevel: 1 },
 ];
@@ -94,6 +118,8 @@ export type ScoreInput = RunStats & {
   mutatorScoreMult: number;
   /** weekly mutator time multiplier (caps survival term) */
   timeMult: number;
+  /** planet the run was played on (default classic) */
+  world?: WorldId;
 };
 
 /** Base score before the weekly mutator multiplier (matches historical scoreOf). */
@@ -109,7 +135,7 @@ export function baseScoreOf(input: ScoreInput): number {
 
 /** Final run score including capture-scaled win bonus + mutator multiplier. */
 export function computeRunScore(input: ScoreInput): number {
-  const bonus = input.win ? winBonus(input.captured) : 0;
+  const bonus = input.win ? winBonus(input.captured, WORLD_RULES[input.world ?? "classic"].fullClearSites) : 0;
   return Math.round((baseScoreOf(input) + bonus) * (input.mutatorScoreMult || 1));
 }
 
@@ -123,7 +149,7 @@ export function clampBoardScore(score: number): number {
  */
 export function statsPlausible(
   stats: RunStats,
-  opts: { timeMult: number; wallElapsedSec: number },
+  opts: { timeMult: number; wallElapsedSec: number; world?: WorldId },
 ): string | null {
   const { t, kills, damage, captured } = stats;
   if (![t, kills, damage, captured].every((n) => Number.isFinite(n))) return "stats_nan";
@@ -141,8 +167,12 @@ export function statsPlausible(
   if (kills > Math.ceil(t * 25) + 80) return "kills_impossible";
   // outgoing DPS ceiling with stacked buffs — ~50k/s is already absurd
   if (damage > Math.ceil(t * 50_000) + 20_000) return "damage_impossible";
-  // win bonus requires a serious clear — at least half the map is a soft gate
-  if (stats.win && captured < 20) return "win_without_captures";
+  const rules = WORLD_RULES[opts.world ?? "classic"];
+  // Bound captures by available sites, allowing contact collection of the
+  // initial set and two seconds of timing slack for replacement spawns.
+  if (rules.captureMinSec > 0 && (captured - rules.initialCaptures) * rules.captureMinSec > t + 2) return "captures_too_fast";
+  // the win bonus requires a serious clear
+  if (stats.win && captured < rules.winMinCaptures) return "win_without_captures";
 
   return null;
 }

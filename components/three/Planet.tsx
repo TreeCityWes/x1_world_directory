@@ -10,16 +10,20 @@ import { moveState } from "@/lib/gameState";
 import { prefersReducedMotion } from "@/lib/motion";
 import { run, useGame } from "@/lib/gameStore";
 import { inStickZone, touchDrag, touchStick } from "@/lib/touchInput";
-import { useKeyboard } from "@/lib/useKeyboard";
+import { isTyping, useKeyboard } from "@/lib/useKeyboard";
 import Landmark from "@/components/three/Landmarks";
 import MergeStatic from "@/components/three/MergeStatic";
 import NetworkLinks from "@/components/three/NetworkLinks";
 import GameLayer from "@/components/game/GameLayer";
 import { LOW_GPU } from "@/lib/quality";
+import { BIG, DASH_COOLDOWN, DASH_SPEED, DASH_TIME, K, R, arc } from "@/lib/game/scale";
+import GroundProps from "@/components/three/GroundProps";
+import { siteDir } from "@/lib/game/sitePos";
 
-export const PLANET_RADIUS = 2.4;
-// coarse GPUs get a lighter tessellation on the three sphere shells
-const SPHERE_SEG = LOW_GPU ? 40 : 64;
+export const PLANET_RADIUS = R;
+// coarse GPUs get a lighter tessellation on the three sphere shells; the big
+// world is seen from a few units up, so it needs more to keep a round horizon
+const SPHERE_SEG = BIG ? (LOW_GPU ? 96 : 160) : LOW_GPU ? 40 : 64;
 const ATM_SEG = LOW_GPU ? 32 : 48;
 
 const X_AXIS = new THREE.Vector3(1, 0, 0);
@@ -32,14 +36,22 @@ const _wp = new THREE.Vector3();
 const _camN = new THREE.Vector3();
 
 // Movement feel — tuned for "physical toy planet"
-const ACC = 1.9; // rad/s² from held keys
+const ACC = arc(1.9); // rad/s² from held keys
 const DAMP = 2.8; // exponential damping → inertia / glide
-const MAX_SPEED = 0.6; // rad/s — a stroll, not a sprint (panel keeps up)
-const NEAR_ANGLE = 0.28; // rad from the top at which a region counts as "near"
-const SITE_SCALE = 0.44; // 55 landmarks — keep them small so the world breathes
+// the big world moves 20% faster: more ground to cover between fights
+const MAX_SPEED = arc(0.6) * (BIG ? 1.2 : 1); // rad/s — a stroll, not a sprint (panel keeps up)
+const NEAR_ANGLE = arc(0.28); // rad from the top at which a region counts as "near"
+// 55 landmarks — keep them small so the world breathes. The big world only
+// shows the 3 open sites, each a destination, so they stand tall there.
+const SITE_SCALE = BIG ? 1.15 : 0.44;
 
-// soft radial glow for project pads — accent color is supplied via material tint
+// soft radial glow for project pads — accent color is supplied via material tint.
+// Both pad textures are module singletons: 55 sites share two canvases instead
+// of minting (and leaking) a new one per mount.
+let sitePadTex: THREE.CanvasTexture | null = null;
+let siteRingTex: THREE.CanvasTexture | null = null;
 function getSitePadTexture() {
+  if (sitePadTex) return sitePadTex;
   const c = document.createElement("canvas");
   c.width = 128;
   c.height = 128;
@@ -51,11 +63,13 @@ function getSitePadTexture() {
   g.addColorStop(1, "rgba(255,255,255,0)");
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 128, 128);
-  return new THREE.CanvasTexture(c);
+  sitePadTex = new THREE.CanvasTexture(c);
+  return sitePadTex;
 }
 
 // thin radial ring that sits on top of the pad — same soft language
 function getSiteRingTexture() {
+  if (siteRingTex) return siteRingTex;
   const c = document.createElement("canvas");
   c.width = 128;
   c.height = 128;
@@ -68,7 +82,8 @@ function getSiteRingTexture() {
   g.addColorStop(1, "rgba(255,255,255,0)");
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 128, 128);
-  return new THREE.CanvasTexture(c);
+  siteRingTex = new THREE.CanvasTexture(c);
+  return siteRingTex;
 }
 
 // Classic additive fresnel glow — the planet's atmosphere.
@@ -108,10 +123,26 @@ function makeHexTexture() {
   ctx.lineWidth = 1.1;
   const s = 20; // hex radius
   const h = Math.sqrt(3) * s;
-  for (let col = 0; col * 1.5 * s < c.width + s; col++) {
-    for (let row = 0; row * h < c.height + h; row++) {
+  // big world: a worn grid instead of graph paper — some cells lit, a few
+  // bright, some missing entirely. Per-cell hash on the WRAPPED cell index,
+  // and a whole number of cells per tile (34×15, squeezed <1% to fit), so the
+  // tile repeats seamlessly under the triplanar projection.
+  const COLS = 34;
+  const ROWS = 15;
+  const cell = (col: number, row: number, salt: number) => {
+    const cc = ((col % COLS) + COLS) % COLS;
+    const rr = ((row % ROWS) + ROWS) % ROWS;
+    const x = Math.sin(cc * 127.1 + rr * 311.7 + salt * 74.7) * 43758.5453;
+    return x - Math.floor(x);
+  };
+  if (BIG) ctx.scale(c.width / (COLS * 1.5 * s), c.height / (ROWS * h));
+  const c0 = BIG ? -1 : 0;
+  for (let col = c0; col * 1.5 * s < (BIG ? COLS * 1.5 * s : c.width) + s; col++) {
+    for (let row = c0; row * h < (BIG ? ROWS * h : c.height) + h; row++) {
       const cx = col * 1.5 * s;
-      const cy = row * h + (col % 2 ? h / 2 : 0);
+      const cy = row * h + (((col % 2) + 2) % 2 ? h / 2 : 0);
+      const roll = BIG ? cell(col, row, 0) : 1;
+      if (roll < 0.1) continue; // a gap in the grid
       ctx.beginPath();
       for (let k = 0; k < 6; k++) {
         const a = (Math.PI / 180) * (60 * k + 30);
@@ -121,13 +152,164 @@ function makeHexTexture() {
         else ctx.lineTo(x, y);
       }
       ctx.closePath();
-      ctx.stroke();
+      if (roll < 0.24) {
+        ctx.fillStyle = `rgba(80, 130, 255, ${0.06 + cell(col, row, 1) * 0.16})`;
+        ctx.fill();
+      }
+      if (roll > 0.95) {
+        ctx.save();
+        ctx.strokeStyle = "rgba(110, 160, 255, 0.75)";
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        ctx.stroke();
+      }
     }
   }
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.anisotropy = 4;
   return tex;
+}
+
+/**
+ * Big world: one low-frequency field painted twice — a color map for the
+ * ground (darker basins, lighter plateaus) and a mask that fades the hex grid
+ * in and out, so no two stretches of planet look alike. Periodic in u (integer
+ * frequencies) so the equirect seam is invisible.
+ */
+function makeMacroTextures() {
+  const W = 512;
+  const H = 256;
+  let seed = 1234;
+  const rng = () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+  const waves = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      fu: 2 + Math.floor(rng() * (6 + i * 4)),
+      fv: 1 + rng() * (4 + i * 3),
+      pu: rng() * Math.PI * 2,
+      pv: rng() * Math.PI * 2,
+      amp: 1 / (1 + i * 0.7),
+    }));
+  const ground = waves(6);
+  const grid = waves(5);
+  const field = (ws: ReturnType<typeof waves>, u: number, v: number) => {
+    let f = 0;
+    let norm = 0;
+    for (const w of ws) {
+      f += w.amp * Math.sin(u * Math.PI * 2 * w.fu + w.pu) * Math.sin(v * Math.PI * w.fv + w.pv);
+      norm += w.amp;
+    }
+    return 0.5 + (0.5 * f) / norm;
+  };
+  const paint = (fn: (u: number, v: number) => [number, number, number]) => {
+    const c = document.createElement("canvas");
+    c.width = W;
+    c.height = H;
+    const ctx = c.getContext("2d")!;
+    const img = ctx.createImageData(W, H);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const [r, g, b] = fn(x / W, y / H);
+        const o = (y * W + x) * 4;
+        img.data[o] = r;
+        img.data[o + 1] = g;
+        img.data[o + 2] = b;
+        img.data[o + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    return tex;
+  };
+  const smooth = (a: number, b: number, x: number) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  // basins #060b1a → plateaus #16255a (the old flat ground was #0a1226)
+  const color = paint((u, v) => {
+    const f = smooth(0.2, 0.85, field(ground, u, v)) * 0.85 + rng() * 0.04;
+    return [6 + f * 16, 11 + f * 26, 26 + f * 64];
+  });
+  color.colorSpace = THREE.SRGBColorSpace;
+  const mask = paint((u, v) => {
+    const m = Math.round(255 * (0.15 + 0.85 * smooth(0.3, 0.75, field(grid, u, v))));
+    return [m, m, m];
+  });
+  return { color, mask };
+}
+
+/**
+ * Big world: the hex grid drawn TRIPLANAR (projected along x/y/z by object
+ * position, blended by normal) instead of through the sphere's equirect UVs,
+ * which pinched into a radial smear at both poles — and a big-world run walks
+ * far enough to find them. The macro mask still uses the UVs: it is so
+ * low-frequency that its poles don't show.
+ */
+function makeTriplanarHex(hex: THREE.Texture, mask: THREE.Texture, opacity: number) {
+  // same hex size as the equirect version: one tile = 1/round(K) of the
+  // circumference wide and 1/round(K) of a meridian tall
+  const k = Math.round(K);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: THREE.UniformsUtils.merge([
+      THREE.UniformsLib.fog,
+      {
+        uScale: { value: new THREE.Vector2(k / (2 * Math.PI * R), k / (Math.PI * R)) },
+        uOpacity: { value: opacity },
+      },
+    ]),
+    vertexShader: /* glsl */ `
+      #include <fog_pars_vertex>
+      varying vec3 vPos;
+      varying vec3 vN;
+      varying vec2 vUv;
+      void main() {
+        vPos = position;
+        vN = normal;
+        vUv = uv;
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      #include <fog_pars_fragment>
+      uniform sampler2D hexMap;
+      uniform sampler2D maskMap;
+      uniform vec2 uScale;
+      uniform float uOpacity;
+      varying vec3 vPos;
+      varying vec3 vN;
+      varying vec2 vUv;
+      void main() {
+        // sharp blend weights: one projection wins almost everywhere, so the
+        // 45° seams are narrow instead of a wide double-exposed band
+        vec3 w = pow(abs(normalize(vN)), vec3(8.0));
+        w /= (w.x + w.y + w.z);
+        vec4 c = texture2D(hexMap, vPos.yz * uScale) * w.x
+               + texture2D(hexMap, vPos.xz * uScale) * w.y
+               + texture2D(hexMap, vPos.xy * uScale) * w.z;
+        float m = texture2D(maskMap, vUv).g;
+        gl_FragColor = vec4(c.rgb, c.a * m * uOpacity);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: true,
+  });
+  // UniformsUtils.merge clones its inputs — attach the shared textures after
+  mat.uniforms.hexMap = { value: hex };
+  mat.uniforms.maskMap = { value: mask };
+  return mat;
 }
 
 /** Slow-drifting dust/satellite specks around the planet — depth + life. */
@@ -168,6 +350,7 @@ export default function Planet() {
   const sphere = useRef<THREE.Mesh>(null);
   const keys = useKeyboard();
   const vel = useRef({ x: 0, y: 0, z: 0 }); // angular velocity around world axes
+  const dashLeft = useRef(0); // big world: dash arc (rad) still to travel
   const touchAz = useRef(0); // camera azimuth the stick frame is anchored to
   const touchHeld = useRef(false);
   const stickDir = useRef(0); // thumb direction the current anchor was set at
@@ -178,17 +361,37 @@ export default function Planet() {
   const setClosest = useWorld((s) => s.setClosest);
   const gl = useThree((s) => s.gl);
 
+  // dash key (big world only): Space or Shift
+  useEffect(() => {
+    if (!BIG) return;
+    const down = (e: KeyboardEvent) => {
+      if (e.repeat || isTyping(e)) return;
+      if (e.code !== "Space" && e.code !== "ShiftLeft" && e.code !== "ShiftRight") return;
+      if (useGame.getState().mode !== "play") return;
+      e.preventDefault(); // Space must not click a focused button
+      moveState.dashReq = true;
+    };
+    window.addEventListener("keydown", down);
+    return () => window.removeEventListener("keydown", down);
+  }, []);
+
   const hexMap = useMemo(() => makeHexTexture(), []);
+  const macro = useMemo(() => (BIG ? makeMacroTextures() : null), []);
+  const triHex = useMemo(() => (macro ? makeTriplanarHex(hexMap, macro.mask, 0.26) : null), [hexMap, macro]);
   const gameMode = useGame((s) => s.mode);
   const activeSites = useGame((s) => s.activeSites);
 
+  const exploring = gameMode === "explore";
+  // re-derived when the offered sites change: big-world runs drop each site
+  // near the player instead of at its fixed spot (lib/game/sitePos.ts)
   const anchors = useMemo(
     () =>
       regions.map((r) => ({
         region: r,
-        local: new THREE.Vector3(...r.dir), // unit direction, planet-local
+        local: new THREE.Vector3(...(exploring ? r.dir : siteDir(r))), // unit direction, planet-local
       })),
-    [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- activeSites changes when siteDir does
+    [exploring, activeSites],
   );
 
   // Drag to spin (mouse + touch): horizontal = turntable, vertical = roll.
@@ -296,18 +499,42 @@ export default function Planet() {
       moveState.pushVX = 0;
       moveState.pushVZ = 0;
     }
-    const contactDrag = moveState.contactSlow ? Math.exp(-2.2 * dt) : 1;
+    // big world: DASH — a fixed-speed burst along the held direction (else the
+    // current motion, else camera-forward); i-frames outlast the burst
+    if (BIG && playing && moveState.dashReq && run.t >= run.dashReadyAt) {
+      let dx: number, dz: number;
+      if (moveState.inputActive) {
+        dx = -Math.sin(moveState.inputAz);
+        dz = -Math.cos(moveState.inputAz);
+      } else if (moveState.speed > 0.1) {
+        dx = moveState.vx / moveState.speed;
+        dz = moveState.vz / moveState.speed;
+      } else {
+        dx = -Math.sin(moveState.camAz);
+        dz = -Math.cos(moveState.camAz);
+      }
+      v.x = -dz * (DASH_SPEED / R);
+      v.z = dx * (DASH_SPEED / R);
+      run.dashAt = run.t;
+      dashLeft.current = (DASH_SPEED * DASH_TIME) / R;
+      run.dashReadyAt = run.t + DASH_COOLDOWN;
+      run.iframesUntil = run.t + 0.38;
+    }
+    moveState.dashReq = false;
+    const dashing = BIG && run.t - run.dashAt < DASH_TIME;
+
+    const contactDrag = moveState.contactSlow && !dashing ? Math.exp(-2.2 * dt) : 1;
     moveState.contactSlow = false;
     v.x *= contactDrag;
     v.z *= contactDrag;
 
     // …damp for inertia, clamp the COMBINED surface speed (diagonals included)
-    const d = Math.exp(-DAMP * dt);
+    const d = dashing ? 1 : Math.exp(-DAMP * dt);
     v.x *= d;
     v.y = THREE.MathUtils.clamp(v.y * d, -maxSpeed, maxSpeed);
     v.z *= d;
     const surf = Math.hypot(v.x, v.z);
-    if (surf > maxSpeed) {
+    if (surf > maxSpeed && !dashing) {
       const s = maxSpeed / surf;
       v.x *= s;
       v.z *= s;
@@ -332,9 +559,18 @@ export default function Planet() {
     }
 
     // rotate the world under the character's feet (world-space axes)
-    g.quaternion.premultiply(_q.setFromAxisAngle(X_AXIS, v.x * dt));
-    g.quaternion.premultiply(_q.setFromAxisAngle(Y_AXIS, v.y * dt));
-    g.quaternion.premultiply(_q.setFromAxisAngle(Z_AXIS, v.z * dt));
+    // the dash window is SIM time but this step is frame time — on a slow
+    // frame the burst would overshoot many times its length, so it spends a
+    // fixed arc budget instead
+    let stepDt = dt;
+    if (dashing) {
+      const w = Math.hypot(v.x, v.y, v.z);
+      if (w > 1e-6) stepDt = Math.min(dt, dashLeft.current / w);
+      dashLeft.current = Math.max(0, dashLeft.current - w * stepDt);
+    }
+    g.quaternion.premultiply(_q.setFromAxisAngle(X_AXIS, v.x * stepDt));
+    g.quaternion.premultiply(_q.setFromAxisAngle(Y_AXIS, v.y * stepDt));
+    g.quaternion.premultiply(_q.setFromAxisAngle(Z_AXIS, v.z * stepDt));
 
     // share apparent surface velocity with the character (facing + walk cycle)
     moveState.vx = v.z * PLANET_RADIUS;
@@ -385,29 +621,33 @@ export default function Planet() {
   return (
     <>
       <group ref={group}>
-        {/* the ocean — dark navy, not black */}
+        {/* the ocean — dark navy, not black. Kept satin, not glossy: a tight
+            clearcoat turned the key light and the hero kicker into two
+            blown-out white discs that rode next to the player all run */}
         <mesh ref={sphere} receiveShadow>
           <sphereGeometry args={[PLANET_RADIUS, SPHERE_SEG, SPHERE_SEG]} />
           <meshPhysicalMaterial
-            color="#0a0f1e"
-            roughness={0.35}
-            metalness={0.55}
-            clearcoat={0.65}
-            clearcoatRoughness={0.25}
+            color={BIG ? "#ffffff" : "#0a0f1e"}
+            map={macro?.color ?? null}
+            roughness={BIG ? 0.85 : 0.62}
+            metalness={BIG ? 0.2 : 0.4}
+            clearcoat={BIG ? 0 : 0.3}
+            clearcoatRoughness={0.6}
             reflectivity={0.9}
           />
         </mesh>
         {/* subtle hex-grid shell */}
-        <mesh scale={1.0015}>
-          <sphereGeometry args={[PLANET_RADIUS, SPHERE_SEG, SPHERE_SEG]} />
-          <meshBasicMaterial
-            map={hexMap}
-            transparent
-            opacity={0.2}
-            blending={THREE.AdditiveBlending}
-            depthWrite={false}
-          />
-        </mesh>
+        {/* big world: triplanar, so the grid has no poles to pinch */}
+        {triHex ? (
+          <mesh scale={1.0015} material={triHex}>
+            <sphereGeometry args={[PLANET_RADIUS, SPHERE_SEG, SPHERE_SEG]} />
+          </mesh>
+        ) : (
+          <mesh scale={1.0015}>
+            <sphereGeometry args={[PLANET_RADIUS, SPHERE_SEG, SPHERE_SEG]} />
+            <meshBasicMaterial map={hexMap} transparent opacity={0.2} blending={THREE.AdditiveBlending} depthWrite={false} />
+          </mesh>
+        )}
         {/* the ecosystem: all landmarks while exploring; only active powerup
             sites during a survival run */}
         {anchors
@@ -427,12 +667,14 @@ export default function Planet() {
 
         {/* X1 Ninja Survivors — enemies, shurikens, coins, katanas */}
         <GameLayer planet={group} />
+
+        {BIG && <GroundProps />}
       </group>
 
-      <OrbitDust />
+      {BIG ? null : <OrbitDust />}
 
       {/* atmosphere glow (doesn't rotate — it's light, not land) */}
-      <mesh scale={1.08}>
+      <mesh scale={BIG ? 1.035 : 1.08}>
         <sphereGeometry args={[PLANET_RADIUS, ATM_SEG, ATM_SEG]} />
         <primitive object={ATMOSPHERE} attach="material" />
       </mesh>
@@ -563,10 +805,6 @@ function RegionSite({
         <mesh position={[0, 0.18, 0]} visible={false}>
           <sphereGeometry args={[0.24, 8, 8]} />
         </mesh>
-        {/* exactly ONE landmark is lit: the one in the side panel */}
-        {(lit || forceLit) && (
-          <pointLight position={[0, 0.35, 0]} color={region.accent} distance={1.6} intensity={forceLit ? 2.8 : 2} />
-        )}
       </group>
     </group>
   );

@@ -1,5 +1,6 @@
 "use client";
 
+import { readLocal, writeLocal } from "@/lib/storage";
 import { prefersReducedMotion } from "@/lib/motion";
 
 /**
@@ -11,9 +12,9 @@ import { prefersReducedMotion } from "@/lib/motion";
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
 let sfxMuted =
-  typeof window !== "undefined" && localStorage.getItem("x1world_muted") === "1";
+  readLocal("x1world_muted") === "1";
 let musicMuted =
-  typeof window !== "undefined" && localStorage.getItem("x1world_music_muted") === "1";
+  readLocal("x1world_music_muted") === "1";
 
 function ac(): AudioContext | null {
   if (typeof window === "undefined") return null;
@@ -46,7 +47,7 @@ export function subscribeMute(cb: () => void) {
 }
 export function toggleMute() {
   sfxMuted = !sfxMuted;
-  if (typeof window !== "undefined") localStorage.setItem("x1world_muted", sfxMuted ? "1" : "0");
+  writeLocal("x1world_muted", sfxMuted ? "1" : "0");
   sfxMuteListeners.forEach((l) => l());
   return sfxMuted;
 }
@@ -65,7 +66,7 @@ export function subscribeMusicMute(cb: () => void) {
 }
 export function toggleMusicMute() {
   musicMuted = !musicMuted;
-  if (typeof window !== "undefined") localStorage.setItem("x1world_music_muted", musicMuted ? "1" : "0");
+  writeLocal("x1world_music_muted", musicMuted ? "1" : "0");
   if (musicGain) {
     const a = ac();
     if (a) {

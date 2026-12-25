@@ -81,17 +81,22 @@ export default function Directory() {
             Every project in the X1 world
           </h2>
           <p className="mt-1.5 text-sm text-ink-dim">
-            Checked automatically with headless Chromium — screenshots, status, and links stay
-            fresh.
+            Browse community projects, screenshots, and links. Status reflects the latest saved check.
           </p>
         </div>
         <input
+          type="search"
+          aria-label="Search projects"
+          name="project-search"
+          autoComplete="off"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="search projects…"
           className="w-56 rounded-md border border-white/15 bg-space-2/60 px-3 py-2 font-mono text-xs text-ink placeholder:text-ink-dim/60 focus:border-gold/60 focus:outline-none"
         />
       </div>
+
+      <p className="mt-3 text-xs text-ink-dim" role="status">{rows.length} of {directory.length} projects</p>
 
       <div className="mt-6 overflow-x-auto rounded-xl border border-white/10">
         <table className="w-full min-w-[760px] border-collapse text-left">
@@ -141,9 +146,13 @@ function Row({ d }: { d: DirectoryEntry }) {
           <img
             src={thumb}
             alt={`${d.name} preview`}
+            width={112}
+            height={70}
             loading="lazy"
             onError={(e) => {
-              (e.currentTarget as HTMLImageElement).src = d.screenshot;
+              if (e.currentTarget.dataset.fallback) return;
+              e.currentTarget.dataset.fallback = "1";
+              e.currentTarget.src = d.screenshot;
             }}
             className="aspect-[8/5] w-28 rounded-md border border-white/10 object-cover object-top transition-transform hover:scale-[1.7] hover:border-gold/50"
           />
@@ -163,6 +172,7 @@ function Row({ d }: { d: DirectoryEntry }) {
           {d.twitter && (
             <a
               href={d.twitter}
+              aria-label={`${d.name} on X`}
               target="_blank"
               rel="noopener noreferrer"
               className="text-ink-dim hover:text-cyan"
@@ -173,6 +183,7 @@ function Row({ d }: { d: DirectoryEntry }) {
           {d.telegram && (
             <a
               href={d.telegram}
+              aria-label={`${d.name} on Telegram`}
               target="_blank"
               rel="noopener noreferrer"
               className="text-ink-dim hover:text-cyan"

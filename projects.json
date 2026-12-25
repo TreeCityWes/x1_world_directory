@@ -416,5 +416,138 @@
     "domain": "xen.pub",
     "builder": "Community",
     "blurb": "XEN ecosystem successor token ($XENP) — part of the growing X1 meme scene."
+  },
+  {
+    "category": "DEX / Trading",
+    "project": "RipperSwap",
+    "domain": "ripperswap.xyz",
+    "builder": "Unknown",
+    "blurb": "DEX on X1 — swap any X1 token with fast, near-zero-cost trades."
+  },
+  {
+    "category": "DEX / Trading",
+    "project": "FortiSwap",
+    "domain": "app.fortiblox.com",
+    "builder": "BuddySan",
+    "blurb": "Multichain DEX aggregator from FortiBlox — best-route swaps across chains, X1 included."
+  },
+  {
+    "category": "Staking",
+    "project": "Wall Street Farm",
+    "domain": "wallstreet.farm",
+    "builder": "Unknown",
+    "blurb": "Provide XNT/USDC.x liquidity on X1; pool fees buy tokenized stocks like TSLA.X for LPs."
+  },
+  {
+    "category": "Staking",
+    "project": "Dracula Vault",
+    "domain": "draculavault.xyz",
+    "builder": "Unknown",
+    "blurb": "Lock DRC for 30 to 365 days and earn BLOOD on X1 mainnet."
+  },
+  {
+    "category": "Messaging / Identity",
+    "project": "ProofChain",
+    "domain": "proofchain.us",
+    "builder": "Unknown",
+    "blurb": "Soulbound AgentID on X1 with hash-chained, publicly verifiable audit receipts for AI agents."
+  },
+  {
+    "category": "Infrastructure",
+    "project": "TRIP Protocol",
+    "domain": "x1agent.xyz",
+    "builder": "Unknown",
+    "blurb": "Intelligence terminal for the X1 agent economy — discover and track on-chain agents."
+  },
+  {
+    "category": "Infrastructure",
+    "project": "Hound Tag",
+    "domain": "houndtag.xyz",
+    "builder": "Unknown",
+    "blurb": "Verifiable on-chain identity and tamper-evident memory for AI agents on X1."
+  },
+  {
+    "category": "Infrastructure",
+    "project": "HXMP",
+    "domain": "github.com/SyntharaLabs/HXMP",
+    "builder": "SyntharaLabs",
+    "blurb": "Hermes X1 Memory Protocol — encrypted, identity-linked memory and receipts for AI agents on X1."
+  },
+  {
+    "category": "Core Infra",
+    "project": "X1 Vault",
+    "domain": "vault.x1.xyz",
+    "builder": "Official",
+    "blurb": "Encrypted file storage on IPFS from the X1 team."
+  },
+  {
+    "category": "Data / Explorer",
+    "project": "X1Space Explorer",
+    "domain": "x1space.xyz",
+    "builder": "Unknown",
+    "blurb": "X1 explorer with blocks, address lookup, an LP explorer and custom dashboards."
+  },
+  {
+    "category": "Core Infra",
+    "project": "X1 Watch",
+    "domain": "x1watch.xyz",
+    "builder": "Unknown",
+    "blurb": "Real-time monitoring of X1 validators and miners — epochs, stake, delinquency and node health."
+  },
+  {
+    "category": "Core Infra",
+    "project": "X1 Console",
+    "domain": "github.com/BlackBeard085/x1console",
+    "builder": "BlackBeard085",
+    "blurb": "The Black Pearl — an interactive, automated console for running and managing an X1 validator."
+  },
+  {
+    "category": "Core Infra",
+    "project": "X1 Validator Analytics",
+    "domain": "github.com/nottoseethesun/x1-validator-analytics",
+    "builder": "nottoseethesun",
+    "blurb": "Open-source utilities for reading and summarizing X1 validator data."
+  },
+  {
+    "category": "Docs / Wiki",
+    "project": "X1 Blockchain Guide",
+    "domain": "www.x1blockchainguide.com",
+    "builder": "Unknown",
+    "blurb": "Step-by-step instructions for running an X1 validator."
+  },
+  {
+    "category": "Game / Mining",
+    "project": "Entropy Garden",
+    "domain": "entropygarden.xyz",
+    "builder": "Unknown",
+    "blurb": "A living garden whose weather is the X1 blockchain itself — live chain conditions shape the plants."
+  },
+  {
+    "category": "Game / Mining",
+    "project": "Hamlet Run",
+    "domain": "hamletrun.xyz",
+    "builder": "Unknown",
+    "blurb": "Help Hamlet the cat leap through the trees of a tropical island."
+  },
+  {
+    "category": "Game / Mining",
+    "project": "XenMiner",
+    "domain": "github.com/jacklevin74/xenminer",
+    "builder": "Jack Levin",
+    "blurb": "The original XenBlocks proof-of-work miner — Argon2id, fair to CPUs, resistant to GPU and ASIC farms."
+  },
+  {
+    "category": "Game / Mining",
+    "project": "XNM Pool",
+    "domain": "xnm.pub",
+    "builder": "Jozef",
+    "blurb": "CUDA-optimized GPU miner for XenBlocks mining on X1, from Xen.pub."
+  },
+  {
+    "category": "Game / Mining",
+    "project": "Xoon Web Miner",
+    "domain": "web.xoon.dev",
+    "builder": "xen_artist",
+    "blurb": "Browser-based XenBlocks miner — mine XNM, XBLK and XUNI from a tab."
   }
 ]

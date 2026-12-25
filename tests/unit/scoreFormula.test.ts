@@ -103,6 +103,12 @@ describe("scoreFormula", () => {
     const b = activeMutator(new Date("2026-08-25T12:00:00Z"));
     expect(a.id).toBe(b.id);
   });
+  it("accepts contact collection without requiring five seconds per beacon", () => {
+    const options = { timeMult: 1, wallElapsedSec: 10, world: "big" as const };
+    expect(statsPlausible({ t: 2, kills: 0, damage: 0, captured: 1, win: false }, options)).toBeNull();
+    expect(statsPlausible({ t: 4, kills: 0, damage: 0, captured: 3, win: false }, options)).toBeNull();
+    expect(statsPlausible({ t: 4, kills: 0, damage: 0, captured: 6, win: false }, options)).toBe("captures_too_fast");
+  });
 
   it("normalizedScore strips difficulty multipliers for mixed boards", () => {
     expect(normalizedScore(1000, "normal")).toBe(1000);

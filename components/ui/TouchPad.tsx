@@ -9,7 +9,7 @@ const RADIUS = 44; // knob travel in px
 /**
  * Mobile virtual joystick — a radial analog stick like every mobile game.
  * Drag anywhere on the base; the knob follows your thumb (clamped to the
- * ring) and writes a normalized vector into touchStick. Hidden on md+.
+ * ring) and writes a normalized vector into touchStick. Available on touch screens in either orientation.
  */
 export default function TouchPad() {
   const knob = useRef<HTMLDivElement | null>(null);
@@ -61,7 +61,8 @@ export default function TouchPad() {
   return (
     <div
       ref={base}
-      className="pointer-events-auto absolute grid h-28 w-28 select-none place-items-center rounded-full border border-cyan/30 bg-[rgba(9,13,28,0.55)] backdrop-blur md:hidden"
+      data-game-stick=""
+      className="pointer-events-auto absolute grid h-28 w-28 select-none place-items-center rounded-full border border-cyan/30 bg-[rgba(9,13,28,0.55)] backdrop-blur game-touch"
       style={{
         touchAction: "none",
         // clear the iOS home indicator / curved corners
@@ -77,6 +78,7 @@ export default function TouchPad() {
       }}
       onPointerUp={release}
       onPointerCancel={release}
+      onLostPointerCapture={release}
       onContextMenu={(e) => e.preventDefault()}
     >
       {/* subtle cross ticks so it reads as a stick, not a button */}

@@ -9,6 +9,7 @@ import {
   runScore,
   scoreOf,
   upgradeView,
+  useGame,
 } from "@/lib/gameStore";
 import { winBonus } from "@/lib/scoreFormula";
 
@@ -183,5 +184,39 @@ describe("upgradeView", () => {
     // same underlying upgrade — both must describe a damage bump
     expect(ninja.desc(1)).toMatch(/damage/i);
     expect(jack.desc(1)).toMatch(/damage/i);
+  });
+});
+
+describe("one reroll per run", () => {
+  beforeEach(() => {
+    useGame.setState({ mode: "levelup", choices: ["damage", "speed", "magnet"], rerolls: 1 });
+  });
+  it("offers fresh options without granting upgrades and only spends once", () => {
+    const old = useGame.getState().choices;
+    useGame.getState().reroll();
+    const next = useGame.getState().choices;
+    expect(next).toHaveLength(3);
+    expect(next.every((id) => !old.includes(id))).toBe(true);
+    expect(run.upgrades).toEqual({});
+    expect(useGame.getState().rerolls).toBe(0);
+    useGame.getState().reroll();
+    expect(useGame.getState().choices).toEqual(next);
+  });
+  it("preserves every ready evolution", () => {
+    run.upgrades = { multishot: 3, firerate: 4, halo: 4, armor: 3 };
+    useGame.setState({ choices: ["bladestorm", "meltdown", "damage"] });
+    useGame.getState().reroll();
+    expect(useGame.getState().choices).toEqual(expect.arrayContaining(["bladestorm", "meltdown"]));
+  });
+  it("does not spend a reroll when there are no alternatives or no level-up", () => {
+    for (const u of UPGRADES) run.upgrades[u.id] = u.maxLevel;
+    run.upgrades.damage = 4;
+    useGame.setState({ choices: ["damage"] });
+    useGame.getState().reroll();
+    expect(useGame.getState().rerolls).toBe(1);
+    resetRun();
+    useGame.setState({ mode: "play" });
+    useGame.getState().reroll();
+    expect(useGame.getState().rerolls).toBe(1);
   });
 });
