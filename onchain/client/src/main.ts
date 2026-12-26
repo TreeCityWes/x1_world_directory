@@ -5,7 +5,7 @@ import { Input } from "./input.ts";
 import { Audio } from "./audio.ts";
 import { UI, fmt, short } from "./ui.ts";
 import { recall, verify } from "./history.ts";
-import { Chain, HandChanged, Live, Practice, Replay, connect, type Run, type Wallet } from "./net.ts";
+import { Chain, HandChanged, Live, Practice, Rush, Replay, connect, utcDay, type Run, type Wallet } from "./net.ts";
 import type { Board, Entry } from "./chain.ts";
 import { RELEASE, selectNetwork, sha256, type Deployment } from "./release.ts";
 import { reclaim } from "./reclaim.ts";
@@ -59,13 +59,27 @@ let acc = 0,
   ended: (() => void) | null = null,
   busy = false;
 const best = {
-  get: () => { try { return Number(localStorage.getItem("omb.best") ?? 0); } catch { return 0; } },
-  set: (n: number) => { try { localStorage.setItem("omb.best", String(n)); } catch { /* private browsing */ } },
+  get(day?: number, rush = false) {
+    try {
+      if (day === undefined) return Number(localStorage.getItem(rush ? "omb.rush.v1" : "omb.best") ?? 0);
+      const record = JSON.parse(localStorage.getItem("omb.daily.v1") ?? "null");
+      return record?.day === day && Number.isSafeInteger(record.score) ? Number(record.score) : 0;
+    } catch { return 0; }
+  },
+  set(score: number, day?: number, rush = false) {
+    try {
+      if (day === undefined) localStorage.setItem(rush ? "omb.rush.v1" : "omb.best", String(score));
+      else if (day === utcDay()) localStorage.setItem("omb.daily.v1", JSON.stringify({day, score}));
+    } catch { /* private browsing */ }
+  },
 };
+const expired = () => run instanceof Rush && !run.ticksLeft;
+const trialDay = () => run instanceof Practice ? run.day : undefined;
 const input = new Input(canvas, view, () => mode === "fight" && !paused);
 
 // ------------------------------------------------------------------- one tick
-const seen = { move: 0, dash: 0, kill: 0 };
+const freshRun = () => ({ move: 0, dash: 0, cuts: 0, bestCut: 0, counters: 0, tipUntil: 0 });
+let seen = freshRun();
 function step() {
   view.before(g);
   const tape = run instanceof Replay ? run.next() : 0;
@@ -78,7 +92,6 @@ function step() {
   }
   const b = run instanceof Replay ? tape : bot ? botInput(g, bot) : input.sample(g);
   if (b & 63 && !(b & DASH_BIT)) seen.move++;
-  if (b & DASH_BIT) seen.dash++;
   const hi = g.hi,
     charges = g.charges,
     evs = g.step(b);
@@ -86,26 +99,29 @@ function step() {
   const im = view.after(g, evs);
   stop = Math.max(stop, im.stop);
   slow = Math.max(slow, im.slow);
-  hear(evs);
+  hear(evs, g.charges > charges);
   if (g.charges > charges && g.dashT === 0) sfx.charge();
 }
 let counters = 0;
-function hear(evs: GameEvent[]) {
+function hear(evs: GameEvent[], gainedCharge: boolean) {
   for (const e of evs)
     switch (e.k) {
       case EV.DASH:
-        if (e.a !== 100) counters = 0;
+        if (e.a !== 100) {
+          counters = 0;
+          seen.dash++;
+        }
         sfx.dash();
         break;
       case EV.HIT:
         sfx.hit();
         break;
       case EV.COUNTER:
+        seen.counters++;
         if (!counters++) sfx.counter();
         break;
       case EV.KILL: {
         const k = e.a & 255;
-        seen.kill++;
         sfx.kill(!!((e.a >>> 24) & 1), k === KIND.BRUTE || k === KIND.SHADOW, g.combo);
         if (k === KIND.SHADOW) {
           sfx.gong();
@@ -115,6 +131,13 @@ function hear(evs: GameEvent[]) {
         break;
       }
       case EV.DASH_END:
+        if (e.a > 0) {
+          if (!seen.cuts && gainedCharge) seen.tipUntil = g.tick + 70;
+          seen.cuts++;
+          if (run instanceof Rush && run.credit(e.a)) ui.timeBonus();
+          seen.bestCut = Math.max(seen.bestCut, e.a);
+          if (gainedCharge) ui.cut(e.a, counters);
+        }
         if (counters || e.a > 1) {
           const p = view.project(e.x, 2.2, e.y);
           const title = [
@@ -168,6 +191,7 @@ function hear(evs: GameEvent[]) {
     }
 }
 function champion() {
+  if (run instanceof Rush || trialDay() !== undefined) return "the dojo";
   const id =
     run instanceof Replay ? run.tape.champion : run instanceof Live ? run.champion : board?.top[0]?.player;
   return !id || /^1+$/.test(id) ? "a nameless ninja" : short(id);
@@ -199,7 +223,7 @@ function frame(now: number) {
       ui.stick(input.pad);
       view.frame(g, 1, real, real);
       coach();
-      ui.tick(g, { live: run!.live, ...run!.stats }, champion(), real);
+      ui.tick(g, { live: run!.live, ...run!.stats }, champion(), real, run instanceof Rush ? run : undefined);
       return;
     }
     let ts = 1;
@@ -226,7 +250,7 @@ function frame(now: number) {
       debt += TICK - acc;
       acc = TICK;
     } // answer a dash now, repay the time after
-    while (acc >= TICK && g.phase === PHASE.FIGHT && mode === "fight") {
+    while (acc >= TICK && g.phase === PHASE.FIGHT && mode === "fight" && !expired()) {
       acc -= TICK;
       step();
       if (stop > 0) {
@@ -238,7 +262,7 @@ function frame(now: number) {
     view.aim = a;
     ui.stick(input.pad);
     coach();
-    if (g.phase !== PHASE.FIGHT) {
+    if (g.phase !== PHASE.FIGHT || expired()) {
       const f = ended;
       ended = null;
       mode = "wait";
@@ -259,7 +283,7 @@ function frame(now: number) {
   }
   const k = mode === "fight" ? Math.max(0, Math.min(1, acc / TICK)) : 1;
   view.frame(g, k, dt, real);
-  if (run) ui.tick(g, { live: run.live, ...run.stats }, champion(), real);
+  if (run) ui.tick(g, { live: run.live, ...run.stats }, champion(), real, run instanceof Rush ? run : undefined);
   sfx.level =
     mode !== "fight"
       ? 0
@@ -276,20 +300,17 @@ function coach() {
     ui.hint(null);
     return;
   }
-  const t = input.touch;
-  ui.hint(
-    seen.move < 20
-      ? t
-        ? "Drag on the left side to move"
-        : "<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to move"
-      : seen.dash < 3
-        ? t
-          ? "Swipe on the right side to dash through them"
-          : "<kbd>Click</kbd> to aim a dash or <kbd>Space</kbd> to dash forward"
-        : seen.kill < 14
-          ? "A dash that kills gives its charge back. Keep cutting."
-          : null,
-  );
+  // Teach through actual outcomes. A press during cooldown isn't a dash.
+  const move = input.touch ? "Drag left thumb to move" : "<kbd>WASD</kbd> or arrows to move";
+  const dash = input.touch ? "Swipe on the right through a foe" : "<kbd>Click</kbd> past a foe to dash through it";
+  const tip = seen.tipUntil > g.tick ? "Dash kill · charge restored"
+    : g.waveTick > 540 ? null
+    : seen.move < 10 && !seen.dash ? move
+    : !seen.dash ? dash
+    : !seen.cuts ? "Dash through a foe to earn the charge back"
+    : seen.cuts < 3 && g.tick < seen.tipUntil + 110 ? "Line up two enemies for a double cut"
+    : null;
+  ui.hint(tip);
 }
 let pauseDeadline = 0,
   resuming = false;
@@ -304,7 +325,7 @@ function pause(suspended = false) {
       "Paused",
       run?.live ? "The block clock is still running." : "Take your time.",
       "Continue",
-      run instanceof Replay ? "Leave replay" : run instanceof Practice ? "Leave practice" : undefined,
+      run instanceof Replay ? "Leave replay" : run instanceof Rush ? "Leave Rush" : trialDay() !== undefined ? "Leave challenge" : run instanceof Practice ? "Leave practice" : undefined,
       true,
       input.touch,
     )
@@ -353,7 +374,7 @@ let draftAbort: AbortController | undefined;
 async function choose(r: Run, film: Replay | null, gained: number, flawless: boolean) {
   if (film?.choice === 3) return 3;
   const low = r instanceof Live && r.needsFuel;
-  if (bot && !film) {
+  if (bot && !film && !(r instanceof Rush)) {
     await until(0.9);
     return low || g.wave >= bankAt ? 3 : g.wave % 3;
   }
@@ -377,6 +398,8 @@ async function choose(r: Run, film: Replay | null, gained: number, flawless: boo
     return await ui.draft(
       g,
       {
+        day: trialDay(),
+        rush: r instanceof Rush ? r : undefined,
         gained,
         flawless,
         low,
@@ -443,7 +466,7 @@ async function loadFilm(watch: Entry) {
 }
 
 const until = (s: number) => new Promise<void>((r) => setTimeout(r, s * 1000));
-async function play(live: boolean, watch?: Entry, recoverOnly = false) {
+async function play(live: boolean, watch?: Entry, recoverOnly = false, variant?: "daily" | "rush") {
   if (busy) return;
   let stopWatching: (() => void) | undefined;
   busy = true;
@@ -456,14 +479,15 @@ async function play(live: boolean, watch?: Entry, recoverOnly = false) {
       ? await openLive(recoverOnly)
       : watch
         ? await loadFilm(watch)
-        : new Practice(g, board?.top[0]?.build);
+        : variant === "rush" ? new Rush(g)
+        : new Practice(g, board?.top[0]?.build, variant === "daily" ? utcDay() : undefined);
     if (!run) return menu();
     const r = run,
       film = r instanceof Replay ? r : null;
     view.reset(g);
     view.shot = "draft";
     ui.clear();
-    ui.showHud(true, live);
+    ui.showHud(true, live, r instanceof Rush);
     if (live && wallet && !wallet.local) {
       const owner = short(wallet.publicKey.toBase58());
       const identity = document.createElement("b");
@@ -495,10 +519,10 @@ async function play(live: boolean, watch?: Entry, recoverOnly = false) {
       if (event.detail) pauseButton.blur();
       pause();
     };
-    Object.assign(seen, { move: 0, dash: 0, kill: 0 });
+    seen = freshRun();
     let before = 0,
       flawless = false;
-    if (warp && !film && !live) await skip();
+    if (warp && !film && !live && !variant) await skip();
     for (;;) {
       await r.deal();
       if (film?.quit) return menu();
@@ -586,16 +610,16 @@ async function play(live: boolean, watch?: Entry, recoverOnly = false) {
       flawless = !fell && g.bytes[56] === 0 && !g.alive && !g.left && !g.bossUp;
       await until(fell ? 1.45 : 0.85);
       if (film?.quit) return menu();
-      if (fell) break;
+      if (fell || expired()) break;
     }
     const banked = g.phase === PHASE.BANKED,
-      prev = best.get(),
+      prev = best.get(trialDay(), r instanceof Rush),
       score = g.score;
     const mine = wallet?.publicKey.toBase58(),
       old = board?.top.find((e) => e.player === mine)?.score ?? 0;
     view.shot = "dead";
     sfx.boss = false;
-    if (!live && !film && !warp && !bot && score > prev) best.set(score);
+    if (!live && !film && !warp && !bot && score > prev) best.set(score, trialDay(), r instanceof Rush);
     let proof = "";
     if (live) {
       mode = "wait";
@@ -620,7 +644,10 @@ async function play(live: boolean, watch?: Entry, recoverOnly = false) {
     ui.end(
       g,
       {
+        day: trialDay(),
+        rush: r instanceof Rush ? r : undefined,
         banked,
+        bestCut: seen.bestCut, counters: seen.counters,
         best: Math.max(prev, score),
         prev: live ? old : prev,
         live,
@@ -629,7 +656,7 @@ async function play(live: boolean, watch?: Entry, recoverOnly = false) {
           : r.stats.note || undefined,
         watch: film ? short(film.entry.player) : undefined,
       },
-      () => void play(live),
+      () => void play(live, undefined, false, variant),
       menu,
     );
     if (proof) ui.proof(proof);
@@ -672,12 +699,15 @@ const NEW: Record<number, string> = {
 function rival() {
   const above = board?.top.filter((e) => e.score > g.score);
   if (!run?.live) {
-    const b = best.get();
-    return b > g.score && b - g.score < g.score ? `${fmt(b - g.score)} more beats your best.` : null;
+    const b = best.get(trialDay(), run instanceof Rush);
+    if (run instanceof Rush && b)
+      return g.score > b ? `${fmt(g.score - b)} above your Rush best · Stay alive to keep it`
+        : `${fmt(b - g.score + 1)} more to beat your Rush best`;
+    return b > g.score && b - g.score < g.score ? `${fmt(b - g.score + 1)} more beats your best.` : null;
   }
   if (!above?.length) return board?.top.length ? "You are ahead of everyone." : null;
   const e = above[above.length - 1];
-  return `${fmt(e.score - g.score)} more passes ${short(e.player)}.`;
+  return `${fmt(e.score - g.score + 1)} more passes ${short(e.player)}.`;
 }
 async function refresh() {
   if (chain) board = await chain.board();
@@ -694,9 +724,10 @@ function menu() {
   view.reset(g);
   sfx.boss = false;
   ui.menu(
-    { network: net.name, recoverOnly: recoverOnlyMode, best: best.get(), board, me: wallet?.publicKey.toBase58() },
+    { network: net.name, recoverOnly: recoverOnlyMode, best: best.get(), dailyBest: best.get(utcDay()), rushBest: best.get(undefined, true), board, me: wallet?.publicKey.toBase58() },
     (l, recover) => void play(l, undefined, recover),
     (e) => void play(false, e),
+    (variant) => void play(false, undefined, false, variant),
     input.touch,
   );
 }

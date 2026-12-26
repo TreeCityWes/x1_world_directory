@@ -351,6 +351,11 @@ export class View {
     const d = this.dash,
       hot = kills > 0;
     this.dash = null;
+    // A short gold ripple confirms a killing cut, without adding hit-stop.
+    if (hot && !this.calm) {
+      const radius = 1.24 + Math.min(4, kills) * 0.21;
+      this.flats.play(2, x, z, 0, radius, radius, 0.28, 1.25, 0.73, 0.15, 0.35);
+    }
     const w = 0.62 + Math.min(0.7, kills * 0.09);
     this.flats.line(
       0,
@@ -824,8 +829,8 @@ export class View {
           wid,
           w,
           1.9,
-          0.36,
-          0.06,
+          e.kind === KIND.SHADOW ? 0.18 : 0.36,
+          e.kind === KIND.SHADOW ? 1.25 : 0.06,
           0.19,
           cap,
         );

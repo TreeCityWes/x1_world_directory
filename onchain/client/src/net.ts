@@ -42,21 +42,35 @@ export interface Run {
 const fresh = (): Stats => ({ sent: 0, proven: 0, ms: 0, slot: 0, spent: 0, state: "ok", note: "" });
 const r32 = () => crypto.getRandomValues(new Int32Array(2));
 
+// Local challenge only. Index by wave and action so a redraw cannot advance the sequence.
+export const utcDay = (now = Date.now()) => Math.floor(now / 86400000);
+export function dailySeed(day: number, wave: number, pick: boolean) {
+  const index = day * 1024 + wave * 2 + Number(pick);
+  const mix = (n: number) => {
+    n = Math.imul(n ^ (n >>> 16), 0x7feb352d);
+    n = Math.imul(n ^ (n >>> 15), 0x846ca68b);
+    return n ^ (n >>> 16);
+  };
+  return [mix(index), mix(index ^ 0x51a4a7d3)];
+}
+
 export class Practice implements Run {
   quit = false;
   readonly live = false;
   readonly stats = fresh();
-  private readonly g: Sim;
-  constructor(g: Sim, champion?: Uint8Array) {
+  protected readonly g: Sim;
+  readonly day?: number;
+  constructor(g: Sim, champion?: Uint8Array, day?: number) {
+    this.day = day;
     this.g = g;
-    g.init(champion ?? Uint8Array.of(1, 1, 0, 1, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0));
+    g.init((day === undefined ? champion : undefined) ?? Uint8Array.of(1, 1, 0, 1, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0));
   }
   async deal() {
-    const [a, b] = r32();
+    const [a, b] = this.day === undefined ? r32() : dailySeed(this.day, this.g.wave, false);
     this.g.deal(a, b);
   }
   async pick(i: number) {
-    const [a, b] = r32();
+    const [a, b] = this.day === undefined ? r32() : dailySeed(this.day, this.g.wave, true);
     this.g.pick(i, a, b);
   }
   push() {}
@@ -65,6 +79,21 @@ export class Practice implements Run {
     this.g.bank();
   }
   async finish() {}
+}
+
+/** Local time attack. Only simulation ticks spend time, so drafts and pauses are free. */
+export class Rush extends Practice {
+  private earned = 0;
+  get bonus() { return this.earned; }
+  get target() { return this.earned >= 30 ? 0 : 1 + Math.floor(this.earned / 8); }
+  get ticksLeft() { return Math.max(0, (30 + this.bonus) * 30 - this.g.tick); }
+  get seconds() { return Math.ceil(this.ticksLeft / 30); }
+  // Called once for each completed dash, before checking expiry on that tick.
+  credit(kills: number) {
+    if (!this.target || kills < this.target) return false;
+    this.earned++;
+    return true;
+  }
 }
 
 /** Someone else's run, rebuilt from X1's history. */

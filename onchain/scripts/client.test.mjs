@@ -5,7 +5,7 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 import { Protocol, packInputs } from "../client/src/chain.ts";
 import { Sim, PHASE, botInput, lungeLane, DASH_BIT } from "../client/src/sim.ts";
 import { read, verify, recall } from "../client/src/history.ts";
-import { Chain, Live, connect } from "../client/src/net.ts";
+import { Chain, Live, Practice, Rush, dailySeed, utcDay, connect } from "../client/src/net.ts";
 import { TESTNET } from "../client/src/testnet.ts";
 import { MAINNET, TEST_AUTHORITY, mainnetConfig, mainnetPayer, checkStartPermission, selectNetwork, programDataAddress, verifiedBoard } from "../client/src/release.ts";
 import { SESSION_BUDGET, WAVE_BUDGET, WALLET_FEE_LIMIT, quoteRun, openingReview, xnt } from "../client/src/fees.ts";
@@ -483,4 +483,58 @@ test("low fee balance prevents another wave and leaves the bank path available",
   await r.bank();
   assert.equal(g.phase, PHASE.BANKED);
   assert.equal(sent, 1);
+});
+
+test("daily practice uses UTC and reproduces the same simulation regardless of leaderboard", async () => {
+  const day = utcDay(Date.parse("2026-12-25T23:59:59Z"));
+  assert.equal(day + 1, utcDay(Date.parse("2026-12-26T00:00:00Z")));
+  assert.notDeepEqual(dailySeed(day, 0, false), dailySeed(day + 1, 0, false));
+  assert.notDeepEqual(dailySeed(day, 0, true), dailySeed(day, 0, false));
+  const a = await game(), b = await game();
+  const first = new Practice(a, undefined, day);
+  const second = new Practice(b, new Uint8Array(16).fill(3), day);
+  assert.equal(first.live, false);
+  for (let wave = 0; wave < 4; wave++) {
+    await first.deal();
+    await second.deal();
+    assert.deepEqual(a.cards, b.cards);
+    await first.pick(1);
+    await second.pick(1);
+    assert.equal(a.phase, PHASE.FIGHT);
+    while (a.phase === PHASE.FIGHT) {
+      const input = botInput(a, 1.6);
+      a.step(input);
+      b.step(input);
+    }
+    assert.deepEqual(a.bytes, b.bytes);
+    if (a.phase === PHASE.DEAD) break;
+  }
+});
+
+test("Rush accepts a final-tick save, raises the target and caps at one minute", async () => {
+  const g = await game();
+  const rush = new Rush(g);
+  await rush.deal();
+  await rush.pick(0);
+  assert.equal(rush.live, false);
+  assert.equal(rush.seconds, 30);
+  assert.equal(rush.credit(0), false);
+  const clock = new DataView(g.bytes.buffer, g.bytes.byteOffset);
+  clock.setUint32(12, 899, true);
+  assert.equal(rush.seconds, 1);
+  g.step(0);
+  assert.equal(rush.ticksLeft, 0);
+  assert.equal(rush.credit(4), true);
+  assert.equal(rush.ticksLeft, 30);
+  for (let i = 1; i < 30; i++) {
+    const need = i < 8 ? 1 : i < 16 ? 2 : i < 24 ? 3 : 4;
+    assert.equal(rush.target, need);
+    assert.equal(rush.credit(need - 1), false);
+    assert(rush.credit(need));
+  }
+  assert.equal(rush.target, 0);
+  assert.equal(rush.credit(2), false);
+  assert.equal(rush.bonus, 30);
+  clock.setUint32(12, 1800, true);
+  assert.equal(rush.seconds, 0);
 });

@@ -668,7 +668,7 @@ body:not(.drawn) #wave {
   text-align: center;
   gap: 8px;
   padding: 20px;
-  background: radial-gradient(rgb(4 6 18 / 0.5), rgb(4 6 18 / 0.86));
+  background: radial-gradient(rgb(4 6 18 / 0.72), rgb(4 6 18 / 0.86));
   animation: in 0.7s 0.1s both;
 }
 #end h2 {
@@ -1577,4 +1577,172 @@ body:not(.drawn) #wave {
   #veil.with-controls { width: min(620px, 96vw); padding: 10px 16px; }
   .controls { display: grid; grid-template-columns: 1fr 1fr; column-gap: 20px; }
   #veil.with-controls .row { margin-top: 8px; }
+}
+
+
+/* Keep the dash supply with health, away from the combat silhouette. */
+#vitals {
+  position: absolute;
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  left: max(24px, env(safe-area-inset-left));
+}
+#vitals #hearts, #vitals #thirst { position: static; }
+#thirst:empty { display: none; }
+#energy {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 9px;
+  border: 1px solid #9ddfff4a;
+  border-radius: 6px;
+  background: #04122ad9;
+  color: var(--cyan);
+  transform-origin: left;
+}
+#energy.perfect { color: var(--gold); }
+#energy b { width: 35px; font: 700 11px/1.2 Chakra; text-transform: uppercase; letter-spacing: .07em; }
+#cells { display: flex; gap: 3px; transform: skew(-17deg); }
+#cells i { width: clamp(12px, 2vw, 25px); height: 8px; background: #fff2; }
+#cells span { display: block; height: 100%; background: #5e98b7; transform-origin: left; }
+#cells .ready { background: currentColor; box-shadow: 0 0 9px #56eaff70; }
+#end .feats { color: var(--gold); font: 700 clamp(14px, 1.5vw, 19px) Chakra; }
+@media (max-width: 760px) {
+  #vitals { left: max(16px,env(safe-area-inset-left)); gap: 3px; }
+  #energy { padding: 3px 6px; }
+  #wave { top: calc(max(18px, env(safe-area-inset-top)) + 51px); }
+  #vitals:has(#thirst:not(:empty)) + #wave { margin-top: 16px; }
+}
+
+/* Ink seals and individual technique colours on the paper draft. */
+.card { --tone: #a62f26; --wash: #f8cca9; }
+.card[data-style="Flow"], .card[data-style="Moon"] { --tone: #155b80; --wash: #a4deec; }
+.card[data-style="Guard"], .card[data-style="Heal"] { --tone: #126451; --wash: #a6e2c3; }
+.card[data-style="Stars"], .card[data-style="Storm"] { --tone: #58418f; --wash: #cdbbef; }
+.card[data-style="Flame"], .card[data-style="Risk"] { --tone: #9c4212; --wash: #ffbe72; }
+.card:not(.gold) {
+  background: radial-gradient(ellipse at 50% -22%, var(--wash), transparent 66%),
+    repeating-linear-gradient(120deg,#84673206 0 1px,transparent 1px 5px),
+    linear-gradient(165deg,#fff9e9,#f4ead1 65%,#e6d7b5);
+}
+.card.gold { --wash: #ffe599; box-shadow: 0 0 26px #ffc55a59, 0 14px 32px #0007; }
+.card::before { border: 1px solid var(--tone); box-shadow: inset 0 0 0 3px #fff4, inset 0 0 0 4px #61442335; }
+.card svg {
+  color: var(--tone);
+  box-sizing: border-box;
+  border-radius: 50%;
+  padding: 6%;
+  overflow: visible;
+  background: radial-gradient(circle, #fffae4 0 46%, transparent 47%),
+    repeating-conic-gradient(from 9deg,#ffffff73 0 6deg, transparent 6deg 15deg),var(--wash);
+  box-shadow: 0 0 0 1px var(--tone), 0 0 0 4px #fff6, 0 0 0 5px #45281530;
+}
+.card .pips { align-items: center; color: var(--tone); }
+.card .pips em {
+  font: 700 11px/1 Chakra;
+  text-transform: uppercase;
+  letter-spacing: .11em;
+  margin-right: 4px;
+}
+.card .pips .new { background: var(--tone); border-color: var(--tone); }
+@media (min-width: 761px) and (min-height: 561px) {
+  .card { padding: 42px 16px 26px; }
+  .card svg { margin: auto; }
+  .card strong { margin-top: 18px; }
+  .card .pips { margin-top: 16px; }
+}
+@media (max-width: 760px) {
+  .card svg { padding: 12%; }
+  .card .pips em { font-size: 10px; }
+}
+@media (max-height: 560px) and (min-width: 520px) {
+  #draft .card svg { padding: 6px; }
+  #draft .card strong { margin-top: 10px; }
+}
+
+.trials button {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  text-align: left;
+  line-height: 1.2;
+  align-items: center;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 6px 13px;
+  border-radius: 8px;
+  gap: 1px 10px;
+  color: var(--gold);
+  border: 1px solid #ffcf7066;
+  background: linear-gradient(100deg, #483023e6, #16172bed);
+  font-size: 16px;
+}
+.trials button svg { width: 23px; flex-shrink: 0; }
+.trials button span { font-size: 13px; color: #fff3d8; }
+.trials button:hover { border-color: var(--gold); }
+.daily-result { color: var(--gold); font: 700 14px Chakra; letter-spacing: .08em; }
+@media (max-width: 500px), (max-height: 560px) {
+  .trials button { font-size: 14px; gap: 2px 6px; padding-inline: 8px; }
+  .trials button span { font-size: 12px; }
+  .trials button svg { width: 18px; }
+}
+
+.trials {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.trials svg { grid-row: span 2; }
+#rush {
+  background: linear-gradient(110deg, #103c51f5, #111a32ed);
+  color: var(--cyan);
+  border-color: #64ede988;
+}
+#rush span { color: #ddffff; }
+#rush:hover { border-color: var(--cyan); }
+#clock {
+  position: relative;
+  display: inline-block;
+  color: var(--cyan);
+  font: 400 clamp(20px, 3vw, 34px)/1.3 Dela;
+  text-shadow: 0 2px 6px #020717;
+}
+#clock.urgent { color: #ff9269; }
+#clock em {
+  position: absolute;
+  left: 87%;
+  top: 12%;
+  font: 700 18px Chakra;
+  color: var(--gold);
+  opacity: 0;
+}
+.card .pair { text-transform: none; letter-spacing: 0; font-size: 12px; }
+@media (max-width: 480px), (max-height: 560px) {
+  .trials { gap: 5px; margin-top: 6px; }
+  .trials button { gap: 2px 5px; padding-inline: 7px; font-size: 13px; }
+  .card .pair { font-size: 10px; }
+}
+@media (max-width: 359px) {
+  .trials button { display: flex; flex-direction: column; justify-content: center; }
+  .trials button svg { display: none; }
+}
+
+#clock small, .rush-rule {
+  display: block;
+  font: 700 14px/1.25 Chakra;
+  color: #fff1bb;
+  text-shadow: 0 2px 4px #050a1d;
+}
+#clock small {
+  white-space: nowrap;
+  border-radius: 5px;
+  padding: 2px 7px;
+  background: #08162acc;
+  margin-bottom: 3px;
+}
+.rush-rule { text-align: center; }
+@media (max-width: 520px), (max-height: 560px) {
+  #clock small, .rush-rule { font-size: 12px; }
+  #clock small { padding: 1px 4px; }
 }

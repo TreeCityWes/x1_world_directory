@@ -152,15 +152,31 @@ export class Flats {
           float st = vn(vec2(u * 3., vU.y * 16. + 3.)); f = smoothstep(1., .2, y) * tail * (.3 + .7 * st) * .8 + (1. - smoothstep(.02,.105,y)) * tail * 1.3; f *= 1. - k * k; col = mix(col, vec3(.85, 1.45, 1.85), 1. - smoothstep(0.,.135,y)); }
         else if (ty == 1.) { float an = atan(vU.y, vU.x), sw = k * 1.5, aa = abs(an) / 2.7; float band = smoothstep(.52 + .4 * aa, .93, r) * smoothstep(1., .95, r); float st = vn(vec2(r * 19., an * 1.4)); f = band * smoothstep(1., .4, aa) * smoothstep(1., .55, sw * .7) * (.4 + 1.3 * st) + smoothstep(.05, 0., abs(r - .94)) * smoothstep(1., .2, aa) * 1.6; f *= (1. - k) * (1. - k); }
         else if (ty == 2.) { float R = 1. - pow(1. - k, 3.); f = smoothstep(.16 * (1. - k) + .02, 0., abs(r - R * .95)) * (1. - k) * 2.2 + smoothstep(R, R * .4, r) * .12 * (1. - k); }
-        else if (ty == 3.) { float ed = smoothstep(.035, 0., abs(r - .97)); float fill = smoothstep(k + .015, k - .02, r); f = ed * 1.5 + fill * (.2 + .16 * step(.5, fract((vU.x + vU.y) * 7. + uTime))) + smoothstep(.05, 0., abs(r - k)) * .9; f *= step(r, 1.); cov = .4 * step(r,1.); f *= .78; }
-        else if (ty == 4.) { float u = vU.x * .5 + .5; float ed = smoothstep(.88, 1., abs(vU.y)) + smoothstep(.985, 1., u); float ch = step(.5, fract(u * vB.x * .9 - abs(vU.y) * .5 - uTime * 2.4)); f = ed * .8 + (.14 + .3 * ch) * step(u, k) + .1; if(col.r > col.b){
-            float cap=vB.w;
-            float dist=length(vec2(max(0.,abs(vU.x)*vB.x-vB.x+cap),vU.y*vB.y));
-            if(dist>vB.y) discard;
-            float rim=smoothstep(.86, .96, dist/vB.y);
-            f=.085 + .86*rim + (.10+.15*ch)*step(u,k) + .38*smoothstep(.968,1.,u);
-            cov=.46+.35*rim;
-          }else f *= smoothstep(0., .12, u); }
+        else if (ty == 3.) {
+          // Safe outside the perimeter. The inner disc reaches it on impact.
+          if (r > 1.) discard;
+          float rim = smoothstep(.93,.975,r);
+          float front = 1. - smoothstep(.012,.05,abs(r-k));
+          float spoke = step(.85,fract(atan(vU.y,vU.x)*1.90986+.5))*smoothstep(.8,.84,r);
+          float fill = 1. - smoothstep(k-.02,k+.02,r);
+          f = .08 + .25*fill + .95*rim + .64*front + .65*spoke;
+          cov = .53 + .29*rim;
+          col += vec3(.18,.55,.12)*smoothstep(.7,1.,k)*(front+rim);
+        }
+        else if (ty == 4.) {
+          // Preserve the simulation's rounded lunge ends. Sweep toward the tip.
+          float u = vU.x*.5+.5, cap = vB.w;
+          float dist = length(vec2(max(0.,abs(vU.x)*vB.x-vB.x+cap), vU.y*vB.y))/vB.y;
+          if (dist > 1.) discard;
+          float rim = smoothstep(.80,.96,dist);
+          float mark = abs(fract(u*vB.x*.82-abs(vU.y)*.36)-.5);
+          float arrows = 1. - smoothstep(.075,.12,mark);
+          float filled = 1. - smoothstep(k-.018,k+.018,u);
+          float front = 1. - smoothstep(.004,.023,abs(u-k));
+          f = .08 + .81*rim + .17*filled + arrows*(.10+.36*filled) + .76*front;
+          cov = .56+.3*rim;
+          col += vec3(.2,.55,.13)*smoothstep(.68,1.,k)*(front+rim);
+        }
         else if (ty == 5.) { float n = (vn(vec2(vU.x * 5. + vC.r, floor(uTime * 40.))) - .5) * 1.4 * (1. - vU.x * vU.x); f = smoothstep(.22, 0., abs(vU.y - n)) * 2.8 + smoothstep(.8, 0., abs(vU.y - n)) * .35; f *= 1. - k; }
         else if (ty == 6.) { float an = fract(atan(vU.x, -vU.y) / 6.2832 + .5), n = vB.w, seg = an * n, id = floor(seg), q = fract(seg); float gap = step(.06, q) * step(q, .94); float ring = smoothstep(.09, .05, abs(r - .88)); float full = step(id + 1., k + .001), part = step(id, k) * step(q, fract(k)); f = ring * gap * (.16 + full * 1.7 + (1. - full) * part * .55); cov = ring * gap * .25; }
         else { float n = vn(vU * 3. + 9.); f = 0.; cov = smoothstep(1., .5, r + n * .5) * (1. - k) * .8; col = vec3(0.); }
